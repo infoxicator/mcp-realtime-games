@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>CYAN's screen</title>
+<style>
+:root{color-scheme:dark;font:600 14px/1.4 system-ui,sans-serif;color:#eaf0ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:#0b1020}
+main{display:grid;gap:10px;padding:10px}
+header,footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#room{font-size:20px;font-weight:900;letter-spacing:.12em;color:#ffd64a}
+#status{flex:1 1 180px;color:#c4cfef}
+.screen{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:2px solid #25e6ea}
+.screen>canvas{width:100%;height:100%;display:block}
+#cover{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:6px;padding:16px;background:repeating-linear-gradient(135deg,#101a36 0 22px,#0d1530 22px 44px)}
+#cover canvas{width:110px;height:110px}#cover b{font-size:19px}#cover span{color:#c4cfef;max-width:44ch}
+button{font:inherit;color:#eaf0ff;background:#1b2648;border:1px solid #42528a;border-radius:9px;padding:8px 12px;min-height:38px;cursor:pointer}
+button:hover{background:#25325e}button:focus-visible,input:focus-visible{outline:3px solid #ffd64a;outline-offset:2px}
+#start{background:#25e6ea;border-color:#25e6ea;color:#06202a;font-weight:800}
+#live{padding:4px 10px;border-radius:99px;background:#33272b;color:#ffb3a7}#live[data-live=true]{background:#123b2a;color:#7dffb0}
+label{display:flex;gap:6px;align-items:center;color:#c4cfef;min-height:32px}
+#trace{list-style:none;margin:0;padding:8px 10px;border-radius:10px;background:#070b1a;border:1px solid #2a3760;font:500 12px/1.5 ui-monospace,monospace;display:grid;gap:3px}
+#trace li{display:flex;flex-wrap:wrap;gap:2px 10px;justify-content:space-between}#trace b{color:#25e6ea}#trace .refused b{color:#ff9d8a}#trace .is-hidden b{color:#8d97b5}#trace span{color:#aab6da}
+</style>
+</head>
+<body><main>
+<header><span id="room"></span><span id="status" role="status">Connecting to the ship…</span><span id="live" role="status">ChatGPT does not see this screen yet</span></header>
+<div class="screen"><canvas id="pov" aria-label="CYAN's screen. Its content is secret."></canvas>
+<div id="cover"><canvas id="mascot" width="220" height="220" aria-hidden="true"></canvas><b>ChatGPT's screen is hidden from you</b><span>ChatGPT still sees it, with its secret role. No peeking!</span></div></div>
+<footer>
+<button id="start" type="button">Start the match</button><button id="open" type="button">Play in a new tab</button><button id="copy" type="button">Copy link</button>
+<button id="hide" type="button" aria-pressed="true">Show ChatGPT's secret screen</button><button id="large" type="button">Full screen</button>
+<label><input type="checkbox" id="show-trace"> Live action log</label>
+<label title="Only if ChatGPT stays silent at meetings. It sends the game's invitations as messages in this chat."><input type="checkbox" id="nudge"> Invite ChatGPT to speak through the chat</label>
+</footer>
+<ol id="trace" hidden></ol>
+</main><script type="module">/*SCRIPT*/</script></body></html>

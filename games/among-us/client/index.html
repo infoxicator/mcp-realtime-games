@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="description" content="A social deduction game on a spaceship. One of the crew is ChatGPT.">
+<meta name="theme-color" content="#0b1020">
+<title>Crewline</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='13' width='20' height='16' rx='6' fill='%2325e6ea'/%3E%3Ccircle cx='16' cy='11' r='9' fill='%23dff3ff' stroke='%230b1020' stroke-width='2'/%3E%3Crect x='10' y='7' width='13' height='8' rx='4' fill='%230b1020'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<canvas id="world" aria-label="The ship"></canvas>
+
+<section id="home" class="sheet" hidden>
+  <div class="card">
+    <h1>Crewline</h1>
+    <p id="pitch">One of you is the impostor. It might be ChatGPT.</p>
+    <form id="enter">
+      <label>Your name <input id="name" maxlength="14" autocomplete="nickname" required></label>
+      <label id="code-row">Room code <input id="code" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="Leave empty for a new room"></label>
+      <button class="main">Board the ship</button>
+      <p id="home-error" role="alert"></p>
+    </form>
+  </div>
+</section>
+
+<section id="lobby" class="sheet side" hidden>
+  <div class="card">
+    <h2>Room <b id="lobby-code"></b></h2>
+    <button id="invite" type="button">Copy invite link</button>
+    <ul id="crew"></ul>
+    <p id="chatgpt-hint"></p>
+    <fieldset id="settings"><legend>Match</legend>
+      <label>Players <select data-setting="players"><option>4</option><option>5</option><option>6</option></select></label>
+      <label>Bots <select data-setting="bots"><option value="chill">Chill</option><option value="sharp">Sharp</option></select></label>
+      <label>Impostor <select data-setting="impostor"><option value="random">Random</option><option value="chatgpt">ChatGPT (demo)</option><option value="not-chatgpt">Not ChatGPT</option></select></label>
+      <label>Meeting <select data-setting="meetingSeconds"><option value="45">45 s</option><option value="75">75 s</option><option value="120">120 s</option></select></label>
+      <label>Kill cooldown <select data-setting="killCooldown"><option value="15">15 s</option><option value="22">22 s</option><option value="35">35 s</option></select></label>
+      <label class="check"><input type="checkbox" data-setting="patrol"> ChatGPT does tasks between orders</label>
+      <label class="check"><input type="checkbox" data-setting="revealActions"> Demo: show everybody ChatGPT's secret actions</label>
+    </fieldset>
+    <button id="start" class="main" type="button">Start the match</button>
+    <p id="lobby-wait">The host starts the match.</p>
+  </div>
+</section>
+
+<div id="hud" hidden>
+  <div id="role"></div>
+  <div id="tasks"><progress id="progress" max="1" value="0" aria-label="Tasks of the crew"></progress><ul id="task-list"></ul></div>
+  <div id="alarm" role="alert" hidden></div>
+  <div id="toast" role="status"></div>
+  <div id="stick" aria-hidden="true"><i></i></div>
+  <div id="actions">
+    <button id="act-map" type="button">Map <kbd>M</kbd></button>
+    <button id="act-sabotage" type="button" aria-haspopup="true">Sabotage</button>
+    <button id="act-vent" type="button">Vent <kbd>V</kbd></button>
+    <button id="act-report" type="button">Report <kbd>R</kbd></button>
+    <button id="act-kill" type="button">Kill <kbd>Q</kbd></button>
+    <button id="act-use" type="button">Use <kbd>E</kbd></button>
+  </div>
+  <div id="menu" hidden></div>
+</div>
+
+<section id="meeting" class="sheet" hidden>
+  <div class="card wide">
+    <header><div><h2 id="meeting-title"></h2><p id="meeting-where"></p></div><strong id="meeting-time" aria-label="Seconds left"></strong></header>
+    <div class="columns">
+      <div id="ballot"></div>
+      <div id="chat"><ol id="lines"></ol><form id="say"><input id="say-text" maxlength="160" placeholder="Say something" aria-label="Message" autocomplete="off"><button>Send</button></form></div>
+    </div>
+    <p id="vote-state"></p>
+  </div>
+</section>
+
+<section id="ending" class="sheet" hidden><div class="card center"><canvas id="ending-crew" width="260" height="260"></canvas><h2 id="ending-title"></h2><p id="ending-text"></p><button id="again" class="main" type="button">Back to the lobby</button></div></section>
+
+<ol id="feed" aria-live="polite"></ol>
+<nav id="tools">
+  <button id="voice" type="button">Join voice</button><button id="mute" type="button" hidden>Mute</button><button id="bridge" type="button" hidden title="Your friends hear ChatGPT through your browser">Share ChatGPT's voice</button>
+  <button id="trace-toggle" type="button" aria-pressed="false">ChatGPT's live actions</button>
+</nav>
+<ol id="trace" hidden></ol>
+<p id="offline" role="alert" hidden>Connecting to the ship…</p>
+<dialog id="task"></dialog>
+<dialog id="map"><canvas id="map-canvas" width="1280" height="820"></canvas><button type="button">Close</button></dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
