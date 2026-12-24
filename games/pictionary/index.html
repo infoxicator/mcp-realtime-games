@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#231f4f">
+<title>Doodle Duplex</title>
+<meta name="description" content="Draw and guess with friends and ChatGPT. It sees your canvas live, and draws back.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231f4f'/%3E%3Cpath d='M7 20c4-10 8 6 11-3' stroke='%23ffb020' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3Cpath d='M16 12c4 10 6-4 9 0' stroke='%2322e0ff' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+</head>
+<body>
+<svg hidden>
+ <symbol id="i-pen" viewBox="0 0 24 24"><path d="M3 21l1.4-5.6L16.2 3.6a2 2 0 0 1 2.8 0l1.4 1.4a2 2 0 0 1 0 2.8L8.6 19.6z" fill="currentColor"/></symbol>
+ <symbol id="i-bucket" viewBox="0 0 24 24"><path d="M10 3l9 9-7.5 7.5a2 2 0 0 1-2.8 0L3.5 14a2 2 0 0 1 0-2.8zM20 14.5s2.2 2.8 2.2 4.3a2.2 2.2 0 0 1-4.4 0c0-1.5 2.2-4.3 2.2-4.3z" fill="currentColor"/></symbol>
+ <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M14.5 4.2l5.3 5.3a2 2 0 0 1 0 2.8L13 19H8l-3.8-3.8a2 2 0 0 1 0-2.8l7.5-8.2a2 2 0 0 1 2.8 0zM8 21h13" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+ <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
+ <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7.5" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
+ <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3" transform="translate(0 -2)" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path style="opacity:var(--on,0)" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path style="opacity:calc(1 - var(--on,0))" d="M17 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+ <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<main id="home" hidden>
+ <h1 class="logo">Doodle <span>Duplex</span></h1>
+ <p class="lead">Draw, and ChatGPT guesses from live video. Then it takes the pen, and you guess.</p>
+ <form id="home-form" class="card">
+  <label>Your name<input id="home-name" maxlength="18" autocomplete="nickname" required></label>
+  <button class="btn primary" id="home-create" type="submit">Create a room</button>
+  <div class="or">or join your friends</div>
+  <div class="join-row"><label>Room code<input id="home-code" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD"></label><button class="btn" id="home-join" type="button">Join</button></div>
+  <p class="problem" id="home-problem" role="alert" hidden></p>
+ </form>
+</main>
+
+<main id="game" hidden>
+ <header id="top">
+  <div class="brand"><span class="logo small">Doodle <span>Duplex</span></span><span id="round"></span></div>
+  <div id="prompt"><span id="prompt-label"></span><div id="mask"></div></div>
+  <div class="top-end">
+   <div id="timer" role="timer" hidden><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18"/><circle id="timer-ring" cx="22" cy="22" r="18" pathLength="100"/></svg><b id="timer-text"></b></div>
+   <button class="icon" id="sound" aria-label="Sound effects"><svg><use href="#i-sound"/></svg></button>
+   <button class="icon" id="full" aria-label="Full screen" hidden><svg><use href="#i-full"/></svg></button>
+  </div>
+ </header>
+
+ <section id="stage" aria-label="Canvas">
+  <div id="board"></div>
+  <canvas id="fx" width="1280" height="720" aria-hidden="true"></canvas>
+  <div id="pen" class="pen" hidden aria-hidden="true"><svg><use href="#i-pen"/></svg><b></b></div>
+  <div id="shouts" aria-hidden="true"></div>
+  <div id="banner" role="status" hidden></div>
+  <div id="notice" role="status" hidden></div>
+ </section>
+
+ <section id="hud" aria-label="Live link">
+  <div class="lane out"><i class="led" id="hud-led"></i><span id="hud-video"></span></div>
+  <ol id="hud-log" aria-live="off"></ol>
+ </section>
+
+ <section id="tools" aria-label="Drawing tools" hidden>
+  <div class="swatches" id="colors" role="group" aria-label="Colours"></div>
+  <div class="sizes" id="sizes" role="group" aria-label="Brush size"></div>
+  <div class="acts">
+   <button class="icon" id="tool-pen" aria-label="Pen" aria-pressed="true"><svg><use href="#i-pen"/></svg></button>
+   <button class="icon" id="tool-rectangle" aria-label="Rectangle" aria-pressed="false"><svg><use href="#i-rect"/></svg></button>
+   <button class="icon" id="tool-ellipse" aria-label="Ellipse" aria-pressed="false"><svg><use href="#i-ellipse"/></svg></button>
+   <button class="icon" id="tool-fill" aria-label="Fill" aria-pressed="false"><svg><use href="#i-bucket"/></svg></button>
+   <button class="icon" id="tool-eraser" aria-label="Eraser" aria-pressed="false"><svg><use href="#i-eraser"/></svg></button>
+   <button class="icon" id="undo" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+   <button class="icon" id="clear" aria-label="Clear the canvas"><svg><use href="#i-trash"/></svg></button>
+   <button class="btn slim" id="swap" hidden>Other word</button>
+  </div>
+ </section>
+
+ <form id="guess" hidden>
+  <input id="guess-text" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" aria-label="Your guess" placeholder="Type your guess">
+  <button class="btn primary" type="submit">Guess</button>
+  <button class="btn cyan" type="button" id="got-it" title="You said the word to ChatGPT out loud" hidden>Got it!</button>
+ </form>
+
+ <aside id="side">
+  <ol id="players" aria-label="Players"></ol>
+  <ol id="feed" aria-label="Guesses" aria-live="polite"></ol>
+  <div id="host-bar" hidden><button class="btn slim" id="skip">Skip turn</button><button class="btn slim" id="end">End game</button></div>
+ </aside>
+
+ <section id="lobby" class="sheet" hidden>
+  <div class="cols">
+   <div>
+    <h2>Room <span id="lobby-code"></span></h2>
+    <p>Friends open this link on any phone or laptop.</p>
+    <div class="copy"><input id="join-url" readonly aria-label="Invitation link"><button class="btn" data-copy="join-url">Copy link</button></div>
+    <label class="field">Your name<input id="my-name" maxlength="18" autocomplete="nickname"></label>
+    <div id="host-settings">
+     <label class="field">Rounds<select id="set-rounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+     <label class="field">Time to draw<select id="set-seconds"><option value="45">45 seconds</option><option value="60">60 seconds</option><option value="80">80 seconds</option><option value="120">2 minutes</option></select></label>
+     <label class="check"><input type="checkbox" id="set-ai"> ChatGPT plays</label>
+     <label class="check"><input type="checkbox" id="set-hide"> Hide ChatGPT’s secret word from me</label>
+    </div>
+   </div>
+   <div id="link-panel">
+    <h2>ChatGPT Voice</h2>
+    <ol class="steps">
+     <li id="step-video"><b>Sees the canvas</b><span></span></li>
+     <li id="step-tools"><b>Plays with tools</b><span></span></li>
+    </ol>
+    <div class="link-acts"><button class="btn slim" id="ask-video" hidden>Ask to connect again</button><button class="btn slim" id="link-check">Run link test</button></div>
+    <details id="manual"><summary>Connect from another tab</summary>
+     <p>Attach this address in the MCP Channels panel on chatgpt.com, and give ChatGPT the seat code.</p>
+     <div class="copy"><input id="mcp-url" readonly aria-label="MCP address"><button class="btn slim" data-copy="mcp-url">Copy</button></div>
+     <div class="copy"><input id="seat" readonly aria-label="ChatGPT’s seat code"><button class="btn slim" data-copy="seat">Copy</button></div>
+    </details>
+   </div>
+  </div>
+  <div class="go"><button class="btn primary big" id="start">Start game</button><p id="lobby-wait"></p></div>
+ </section>
+
+ <section id="results" class="sheet" hidden>
+  <h2 id="winner"></h2>
+  <ol id="podium"></ol>
+  <h3>Gallery</h3>
+  <div id="gallery"></div>
+  <div class="go"><button class="btn primary big" id="again">Play again</button><p id="results-wait"></p></div>
+ </section>
+</main>
+<script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>
