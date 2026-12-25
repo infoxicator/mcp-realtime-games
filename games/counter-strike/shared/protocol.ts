@@ -215,6 +215,8 @@ export interface PlayerSnapshot {
   crouching: boolean;
   scoped: boolean;
   spotted: boolean; // whether viewer/squad currently sees this player
+  seenDirectly?: boolean; // whether THIS viewer personally has direct LOS (not just squad radar)
+  hidden?: boolean; // true when enemy is unspotted and coordinates are suppressed
   aiOrder?: string;
 }
 
@@ -362,6 +364,7 @@ export interface SpawnObjectSpec {
   bouncePower?: number;
   nearPlayer?: string;
   atCrosshair?: boolean;
+  preferRoof?: boolean;
 }
 
 export type AiCommand =
@@ -374,6 +377,7 @@ export type AiCommand =
   | { do: "ping_callout"; zone: ZoneId; label: string; x?: number; z?: number }
   | { do: "send_radio"; text: string; all?: boolean }
   | { do: "set_camera_mode"; mode: CameraMode }
+  | { do: "apply_mod_text"; request: string; playerName?: string }
   | { do: "modify_rules"; patch: Partial<GameMods>; summary?: string }
   | { do: "modify_player"; playerName?: string; override: PlayerModOverride; summary?: string }
   | { do: "spawn_object"; spec: SpawnObjectSpec }
@@ -398,7 +402,7 @@ export type ClientMessage =
   | { type: "pov"; seat: string }
   | { type: "input"; input: PlayerInput }
   | { type: "weapon"; weapon: WeaponId }
-  | { type: "grenade" }
+  | { type: "grenade"; kind?: GrenadeType }
   | { type: "ping"; label?: string; x?: number; z?: number }
   | { type: "radio"; text: string; all?: boolean }
   | { type: "mod_text"; text: string; aimPoint?: Vec3 }

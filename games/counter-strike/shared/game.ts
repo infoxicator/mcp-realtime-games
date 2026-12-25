@@ -138,11 +138,14 @@ interface InternalPlayer {
 
 interface HistorySnapshot {
   entry: ModHistoryEntry;
+  wallAt: number;
   mods: GameMods;
   objects: DynamicMapObject[];
   overrides: [string, PlayerModOverride][];
   weapons: [string, WeaponId][];
 }
+
+const GRENADE_FIXED_DT = 0.05;
 
 const emptyInput = (): PlayerInput => ({
   forward: 0,
@@ -228,6 +231,8 @@ export class BreachpointGame {
     wardens: new Map(),
     raiders: new Map(),
   };
+  private directLosByViewer = new Map<string, Set<string>>();
+  private grenadeAcc = new Map<string, number>();
   private shots: ShotEvent[] = [];
   private explosions: ExplosionEvent[] = [];
   private kills: KillEvent[] = [];
@@ -702,10 +707,23 @@ export class BreachpointGame {
     if (this.radio.length > 18) this.radio.shift();
   }
 
-  private pushHistory(by: string, summary: string) {
-    const entry: ModHistoryEntry = { id: this.nextEventId++, by, summary: summary.slice(0, 120), at: this.now };
+  private pushHistory(by: string, summary: string, mergeVoiceTurn = false) {
+    const cleanSummary = summary.slice(0, 120);
+    const wallNow = Date.now();
+    // Group sequential Voice tool calls issued in the same spoken request into ONE Undo transaction!
+    if (mergeVoiceTurn && by === "ChatGPT" && this.history.length > 0) {
+      const top = this.history[this.history.length - 1];
+      if (top.entry.by === "ChatGPT" && Math.abs(this.now - top.entry.at) <= 6.0 && wallNow - top.wallAt <= 6000) {
+        top.entry.summary = `${top.entry.summary} · ${cleanSummary}`.slice(0, 140);
+        top.entry.at = this.now;
+        top.wallAt = wallNow;
+        return;
+      }
+    }
+    const entry: ModHistoryEntry = { id: this.nextEventId++, by, summary: cleanSummary, at: this.now };
     this.history.push({
       entry,
+      wallAt: wallNow,
       mods: { ...this.mods },
       objects: this.objects.map((o) => ({ ...o })),
       overrides: [...this.playerOverrides.entries()].map(([k, v]) => [k, { ...v }]),
@@ -740,14 +758,14 @@ export class BreachpointGame {
     return { ok: true, note };
   }
 
-  applyModPatch(by: string, patch: Partial<GameMods>, summary?: string, recordHistory = true): string {
+  applyModPatch(by: string, patch: Partial<GameMods>, summary?: string, recordHistory = true, mergeVoiceTurn = false): string {
     const before = this.mods;
     const label =
       summary ||
       Object.keys(patch)
         .map((k) => `${k}=${String((mergeMods(before, patch) as unknown as Record<string, unknown>)[k])}`)
         .join(", ");
-    if (recordHistory) this.pushHistory(by, label);
+    if (recordHistory) this.pushHistory(by, label, mergeVoiceTurn);
 
     this.mods = mergeMods(this.mods, patch);
     if (this.mods.forceWeapon && this.mods.forceWeapon !== before.forceWeapon) {
@@ -768,11 +786,12 @@ export class BreachpointGame {
     override: PlayerModOverride,
     summary?: string,
     recordHistory = true,
+    mergeVoiceTurn = false,
   ): { ok: boolean; note: string } {
     const target = this.players.get(playerId);
     if (!target) return { ok: false, note: "Target player not found." };
     const note = summary || `Upgraded ${target.name}`;
-    if (recordHistory) this.pushHistory(by, note);
+    if (recordHistory) this.pushHistory(by, note, mergeVoiceTurn);
     const cur = this.playerOverrides.get(playerId) ?? {};
     const merged: PlayerModOverride = { ...cur, ...override };
     this.playerOverrides.set(playerId, merged);
@@ -819,11 +838,12 @@ export class BreachpointGame {
     spec: SpawnObjectSpec,
     actor?: InternalPlayer | null,
     recordHistory = true,
+    mergeVoiceTurn = false,
   ): DynamicMapObject {
     const dims = defaultObjectDims(spec.kind);
     let w = Math.max(0.6, Math.min(14, spec.w ?? dims.w));
-    let h = Math.max(0.2, Math.min(8, spec.h ?? dims.h));
-    let d = Math.max(0.6, Math.min(14, spec.d ?? dims.d));
+    let h = Math.max(0.2, Math.min(8, spec.h ?? (spec.preferRoof ? 5.4 : dims.h)));
+    let d = Math.max(0.6, Math.min(14, spec.d ?? (spec.preferRoof ? 8.5 : dims.d)));
 
     const refPlayer = spec.nearPlayer
       ? [...this.players.values()].find((p) => p.name.toLowerCase().includes(spec.nearPlayer!.toLowerCase())) ?? actor
@@ -924,17 +944,17 @@ export class BreachpointGame {
     };
 
     const summary = `Built ${spec.kind.replace("_", " ")} at ${ZONE_DEFS[obj.zone].shortLabel}`;
-    if (recordHistory) this.pushHistory(by, summary);
+    if (recordHistory) this.pushHistory(by, summary, mergeVoiceTurn);
     this.objects.push(obj);
     if (this.objects.length > 32) this.objects.shift();
     this.announceMod(by, summary);
     return obj;
   }
 
-  clearObjects(by: string, kind?: MapObjectKind, recordHistory = true): number {
+  clearObjects(by: string, kind?: MapObjectKind, recordHistory = true, mergeVoiceTurn = false): number {
     const before = this.objects.length;
     const summary = kind ? `Removed ${kind.replace("_", " ")}(s)` : "Cleared spawned objects";
-    if (recordHistory) this.pushHistory(by, summary);
+    if (recordHistory) this.pushHistory(by, summary, mergeVoiceTurn);
     this.objects = kind ? this.objects.filter((o) => o.kind !== kind) : [];
     const removed = before - this.objects.length;
     this.announceMod(by, `${summary} (${removed})`);
@@ -984,7 +1004,36 @@ export class BreachpointGame {
     return { ok: true, note: notes.join(" · ") };
   }
 
-  /** Predict actual grenade detonation spot accounting for walls, roofs, and bounces! */
+  /** Shared fixed-timestep grenade physics step used identically by prediction & live simulation! */
+  private stepGrenadeBody(
+    body: { x: number; y: number; z: number; vx: number; vy: number; vz: number },
+    dt: number,
+    extraBoxes: Box3D[],
+    extraRamps: RampSurface[],
+  ) {
+    const g = BASE_GRAVITY * this.mods.gravity * 0.8;
+    body.vy -= g * dt;
+    const nx = body.x + body.vx * dt;
+    const ny = body.y + body.vy * dt;
+    const nz = body.z + body.vz * dt;
+    const res = resolveMovement(nx, ny, nz, 0.22, 0.22, extraBoxes, extraRamps);
+    if (res.hitWall) {
+      body.vx *= -0.45;
+      body.vz *= -0.45;
+    }
+    body.x = res.x;
+    body.z = res.z;
+    if (ny <= res.floorY + 0.12) {
+      body.y = res.floorY + 0.12;
+      body.vy = Math.abs(body.vy) > 1.8 ? Math.abs(body.vy) * 0.42 : 0;
+      body.vx *= 0.72;
+      body.vz *= 0.72;
+    } else {
+      body.y = ny;
+    }
+  }
+
+  /** Predict actual grenade detonation spot using identical fixed-step physics (jitter-proof!). */
   private canThrowGrenadeCleanly(
     p: InternalPlayer,
     target: { x: number; z: number },
@@ -1004,39 +1053,22 @@ export class BreachpointGame {
     const g = BASE_GRAVITY * this.mods.gravity * 0.8;
     const flightT = Math.min(spec.fuseTime * 0.9, Math.max(0.55, dist / 14));
     const horizSpeed = Math.min(spec.throwSpeed * 1.15, dist / flightT);
-    let vx = (dx / len) * horizSpeed;
-    let vy = Math.max(3.2, Math.min(11.5, 0.5 * g * flightT - 0.8 / flightT));
-    let vz = (dz / len) * horizSpeed;
-    let x = p.x + (dx / len) * 0.65;
-    let y = p.y + EYE_HEIGHT * this.effectiveScale(p) - 0.12;
-    let z = p.z + (dz / len) * 0.65;
+    const body = {
+      x: p.x + (dx / len) * 0.65,
+      y: p.y + EYE_HEIGHT * this.effectiveScale(p) - 0.12,
+      z: p.z + (dz / len) * 0.65,
+      vx: (dx / len) * horizSpeed,
+      vy: Math.max(3.2, Math.min(11.5, 0.5 * g * flightT - 0.8 / flightT)),
+      vz: (dz / len) * horizSpeed,
+    };
     let fuse = Math.min(spec.fuseTime, Math.max(0.7, flightT + 0.15));
 
-    const dt = 0.05;
     while (fuse > 0) {
-      vy -= g * dt;
-      const nx = x + vx * dt;
-      const ny = y + vy * dt;
-      const nz = z + vz * dt;
-      const res = resolveMovement(nx, ny, nz, 0.22, 0.22, extraBoxes, extraRamps);
-      if (res.hitWall) {
-        vx *= -0.45;
-        vz *= -0.45;
-      }
-      x = res.x;
-      z = res.z;
-      if (ny <= res.floorY + 0.12) {
-        y = res.floorY + 0.12;
-        vy = Math.abs(vy) > 1.8 ? Math.abs(vy) * 0.42 : 0;
-        vx *= 0.72;
-        vz *= 0.72;
-      } else {
-        y = ny;
-      }
-      fuse -= dt;
+      this.stepGrenadeBody(body, GRENADE_FIXED_DT, extraBoxes, extraRamps);
+      fuse -= GRENADE_FIXED_DT;
     }
 
-    return Math.hypot(x - target.x, z - target.z) <= 3.8;
+    return Math.hypot(body.x - target.x, body.z - target.z) <= 3.8;
   }
 
   /** Execute an MCP tool order for ChatGPT (AGENT-1). */
@@ -1062,9 +1094,14 @@ export class BreachpointGame {
         ai.aiFollowName = match.name;
         ai.aiGoalZone = undefined;
         ai.aiWatchZone = undefined;
-        ai.pendingThrow = undefined;
-        ai.aiOrder = `Following ${match.name}`;
-        return { status: "ok", note: `Order accepted: sticking with ${match.name} and covering their flank.` };
+        // Preserve any queued smoke/grenade throw so "Smoke A and follow me" completes BOTH orders!
+        ai.aiOrder = ai.pendingThrow ? `Smoking, then following ${match.name}` : `Following ${match.name}`;
+        return {
+          status: "ok",
+          note: ai.pendingThrow
+            ? `Order accepted: finishing queued grenade throw, then sticking with ${match.name}.`
+            : `Order accepted: sticking with ${match.name} and covering their flank.`,
+        };
       }
       case "hold_angle": {
         const dest = zoneCenter(cmd.zone);
@@ -1130,8 +1167,15 @@ export class BreachpointGame {
         this.cameraMode = cmd.mode;
         return { status: "ok", note: `Camera switched to ${cmd.mode === "tactical_drone" ? "Tactical Overhead Drone" : "First-Person POV"}.` };
       }
+      case "apply_mod_text": {
+        const target = cmd.playerName
+          ? [...this.players.values()].find((p) => p.name.toLowerCase().includes(cmd.playerName!.toLowerCase()))
+          : [...this.players.values()].find((p) => p.kind === "human") ?? ai;
+        const res = this.applyModText("ChatGPT", target?.id ?? null, cmd.request);
+        return { status: res.ok ? "ok" : "refused", note: res.note };
+      }
       case "modify_rules": {
-        const note = this.applyModPatch("ChatGPT", cmd.patch, cmd.summary);
+        const note = this.applyModPatch("ChatGPT", cmd.patch, cmd.summary, true, true);
         return { status: "ok", note: `Live mod applied for all players: ${note}` };
       }
       case "modify_player": {
@@ -1139,19 +1183,19 @@ export class BreachpointGame {
           ? [...this.players.values()].find((p) => p.name.toLowerCase().includes(cmd.playerName!.toLowerCase()))
           : [...this.players.values()].find((p) => p.kind === "human") ?? ai;
         if (!target) return { status: "refused", note: `Player "${cmd.playerName ?? ""}" not found.` };
-        const res = this.applyPlayerOverride("ChatGPT", target.id, cmd.override, cmd.summary ?? `${target.name} upgraded`);
+        const res = this.applyPlayerOverride("ChatGPT", target.id, cmd.override, cmd.summary ?? `${target.name} upgraded`, true, true);
         return { status: res.ok ? "ok" : "refused", note: res.note };
       }
       case "spawn_object": {
         const humanHost = [...this.players.values()].find((p) => p.kind === "human") ?? ai;
-        const obj = this.spawnObject("ChatGPT", ai.team, cmd.spec, humanHost);
+        const obj = this.spawnObject("ChatGPT", ai.team, cmd.spec, humanHost, true, true);
         return {
           status: "ok",
           note: `Built ${obj.kind.replace("_", " ")} (${obj.w}×${obj.h}×${obj.d}m) live at ${ZONE_DEFS[obj.zone].label}.`,
         };
       }
       case "clear_objects": {
-        const n = this.clearObjects("ChatGPT", cmd.kind);
+        const n = this.clearObjects("ChatGPT", cmd.kind, true, true);
         return { status: "ok", note: `Removed ${n} ${cmd.kind ? cmd.kind.replace("_", " ") : "spawned"} object(s).` };
       }
       case "apply_preset": {
@@ -1680,63 +1724,54 @@ export class BreachpointGame {
       if (g.detonated) {
         g.smokeLeft -= dt;
         if (g.smokeLeft > 0) keep.push(g);
+        else this.grenadeAcc.delete(g.id);
         continue;
       }
 
-      g.vy -= BASE_GRAVITY * this.mods.gravity * 0.8 * dt;
-      const nx = g.x + g.vx * dt;
-      const ny = g.y + g.vy * dt;
-      const nz = g.z + g.vz * dt;
-      const res = resolveMovement(nx, ny, nz, 0.22, 0.22, extraBoxes, extraRamps);
-      if (res.hitWall) {
-        g.vx *= -0.45;
-        g.vz *= -0.45;
-      }
-      g.x = res.x;
-      g.z = res.z;
-      if (ny <= res.floorY + 0.12) {
-        g.y = res.floorY + 0.12;
-        g.vy = Math.abs(g.vy) > 1.8 ? Math.abs(g.vy) * 0.42 : 0;
-        g.vx *= 0.72;
-        g.vz *= 0.72;
-      } else {
-        g.y = ny;
-      }
-
-      g.fuseLeft -= dt;
-      if (g.fuseLeft <= 0) {
-        g.detonated = true;
-        const spec = GRENADE_SPECS[g.kind];
-        const owner = this.players.get(g.ownerId) ?? null;
-        if (g.kind === "smoke") {
-          g.smokeLeft = spec.smokeDuration;
-          this.explosions.push({ id: this.nextEventId++, kind: "smoke", x: g.x, y: g.y, z: g.z, radius: spec.radius, at: this.now });
-          keep.push(g);
-        } else {
-          this.detonate(g.x, g.y, g.z, spec.radius, spec.maxDamage, g.kind, owner);
-          if (g.kind === "cluster") {
-            for (let i = 0; i < 3; i++) {
-              const ang = (i * Math.PI * 2) / 3 + this.rng() * 0.6;
-              keep.push({
-                id: `g-${this.nextGrenadeId++}`,
-                kind: "frag",
-                ownerId: g.ownerId,
-                team: g.team,
-                x: g.x,
-                y: g.y + 0.4,
-                z: g.z,
-                vx: Math.cos(ang) * 7.5,
-                vy: 5.5,
-                vz: Math.sin(ang) * 7.5,
-                fuseLeft: 0.65,
-                detonated: false,
-                smokeLeft: 0,
-              });
+      // Fixed-timestep accumulator matches `canThrowGrenadeCleanly` bit-for-bit even under 45/55ms tick jitter!
+      let acc = (this.grenadeAcc.get(g.id) ?? 0) + dt;
+      while (acc >= GRENADE_FIXED_DT && !g.detonated) {
+        acc -= GRENADE_FIXED_DT;
+        this.stepGrenadeBody(g, GRENADE_FIXED_DT, extraBoxes, extraRamps);
+        g.fuseLeft -= GRENADE_FIXED_DT;
+        if (g.fuseLeft <= 0) {
+          g.detonated = true;
+          const spec = GRENADE_SPECS[g.kind];
+          const owner = this.players.get(g.ownerId) ?? null;
+          if (g.kind === "smoke") {
+            g.smokeLeft = spec.smokeDuration;
+            this.explosions.push({ id: this.nextEventId++, kind: "smoke", x: g.x, y: g.y, z: g.z, radius: spec.radius, at: this.now });
+            keep.push(g);
+          } else {
+            this.detonate(g.x, g.y, g.z, spec.radius, spec.maxDamage, g.kind, owner);
+            if (g.kind === "cluster") {
+              for (let i = 0; i < 3; i++) {
+                const ang = (i * Math.PI * 2) / 3 + this.rng() * 0.6;
+                keep.push({
+                  id: `g-${this.nextGrenadeId++}`,
+                  kind: "frag",
+                  ownerId: g.ownerId,
+                  team: g.team,
+                  x: g.x,
+                  y: g.y + 0.4,
+                  z: g.z,
+                  vx: Math.cos(ang) * 7.5,
+                  vy: 5.5,
+                  vz: Math.sin(ang) * 7.5,
+                  fuseLeft: 0.65,
+                  detonated: false,
+                  smokeLeft: 0,
+                });
+              }
             }
           }
         }
-      } else {
+      }
+      if (!g.detonated) {
+        this.grenadeAcc.set(g.id, acc);
         keep.push(g);
+      } else if (g.kind !== "smoke") {
+        this.grenadeAcc.delete(g.id);
       }
     }
     this.grenades = keep;
@@ -1796,8 +1831,9 @@ export class BreachpointGame {
     }
   }
 
-  /** Zero-cheat team visibility: computes exact LOS + smoke occlusion and updates last-seen markers. */
+  /** Zero-cheat team + per-viewer visibility: separates direct personal LOS from squad radar! */
   private updateTeamVisibility(extraBoxes: Box3D[]) {
+    this.directLosByViewer.clear();
     for (const team of ["wardens", "raiders"] as const) {
       const cache = this.lastSeenByTeam[team];
       // Expire markers older than 4.5s
@@ -1808,30 +1844,31 @@ export class BreachpointGame {
       const allies = [...this.players.values()].filter((p) => p.team === team && p.alive);
       const enemies = [...this.players.values()].filter((p) => p.team !== team && p.alive);
 
-      for (const enemy of enemies) {
-        const targetEye: Vec3 = { x: enemy.x, y: enemy.y + 1.25 * this.effectiveScale(enemy), z: enemy.z };
-        const seen = allies.some((ally) => {
-          const allyEye: Vec3 = { x: ally.x, y: ally.y + EYE_HEIGHT * this.effectiveScale(ally), z: ally.z };
+      for (const ally of allies) {
+        const directSet = new Set<string>();
+        const allyEye: Vec3 = { x: ally.x, y: ally.y + EYE_HEIGHT * this.effectiveScale(ally), z: ally.z };
+        for (const enemy of enemies) {
           const dist = Math.hypot(enemy.x - ally.x, enemy.z - ally.z);
-          if (dist > 56) return false;
-          // Field-of-view check (140 deg cone) or close proximity (<= 6m)
+          if (dist > 56) continue;
           if (dist > 6) {
             const ang = Math.abs(normalizeAngle(yawTo(enemy.x - ally.x, enemy.z - ally.z) - ally.yaw));
-            if (ang > 1.25) return false;
+            if (ang > 1.25) continue;
           }
-          return hasLineOfSight(allyEye, targetEye, extraBoxes, this.grenades);
-        });
-        if (seen) {
-          cache.set(enemy.id, {
-            playerId: enemy.id,
-            name: enemy.name,
-            team: enemy.team,
-            x: Number(enemy.x.toFixed(2)),
-            z: Number(enemy.z.toFixed(2)),
-            zone: zoneAt(enemy.x, enemy.z),
-            at: this.now,
-          });
+          const targetEye: Vec3 = { x: enemy.x, y: enemy.y + 1.25 * this.effectiveScale(enemy), z: enemy.z };
+          if (hasLineOfSight(allyEye, targetEye, extraBoxes, this.grenades)) {
+            directSet.add(enemy.id);
+            cache.set(enemy.id, {
+              playerId: enemy.id,
+              name: enemy.name,
+              team: enemy.team,
+              x: Number(enemy.x.toFixed(2)),
+              z: Number(enemy.z.toFixed(2)),
+              zone: zoneAt(enemy.x, enemy.z),
+              at: this.now,
+            });
+          }
         }
+        this.directLosByViewer.set(ally.id, directSet);
       }
     }
   }
@@ -1944,9 +1981,10 @@ export class BreachpointGame {
       if (this.canThrowGrenadeCleanly(p, p.pendingThrow, p.pendingThrow.kind, extraBoxes, extraRamps)) {
         const thrown = this.throwGrenade(p.id, p.pendingThrow.kind, { x: p.pendingThrow.x, z: p.pendingThrow.z });
         if (thrown) {
-          p.aiOrder = `Threw ${p.pendingThrow.kind ?? this.mods.grenadeType} onto ${
+          const thrownSummary = `Threw ${p.pendingThrow.kind ?? this.mods.grenadeType} onto ${
             p.pendingThrow.zone ? ZONE_DEFS[p.pendingThrow.zone].shortLabel : "target"
           }`;
+          p.aiOrder = p.aiFollowName ? `${thrownSummary} · Following ${p.aiFollowName}` : thrownSummary;
           p.pendingThrow = undefined;
         }
       }
@@ -2076,7 +2114,12 @@ export class BreachpointGame {
         p.strafeFlipAt = this.now + 0.6 + this.rng() * 0.9;
       }
 
-      if (isAi && p.aiStance === "defensive") {
+      if (isAi && p.pendingThrow && moveAngle !== null) {
+        // Priority #1: keep advancing along path toward a clean grenade throwing angle while returning fire!
+        const rel = moveAngle - p.yaw;
+        p.input.forward = Math.cos(rel);
+        p.input.right = -Math.sin(rel);
+      } else if (isAi && p.aiStance === "defensive") {
         p.input.crouch = true;
         p.input.right = p.strafeDir * 0.25;
       } else if (isAi && p.aiStance === "flank") {
@@ -2090,6 +2133,12 @@ export class BreachpointGame {
         if (bestEnemyDist > 16 && !holdPosition) p.input.forward = 0.6;
         else if (bestEnemyDist < 6) p.input.forward = -0.5;
       }
+    } else if (isAi && p.pendingThrow && moveAngle !== null) {
+      // Don't let alert-turn stall a queued smoke run!
+      const turn = Math.min(1, dt * 10);
+      p.yaw = normalizeAngle(p.yaw + normalizeAngle(moveAngle - p.yaw) * turn);
+      p.pitch *= 0.85;
+      p.input.forward = 1.0;
     } else if (this.now < p.alertUntil) {
       // Turn toward whoever shot us
       p.yaw = normalizeAngle(p.yaw + normalizeAngle(p.alertYaw - p.yaw) * Math.min(1, dt * 10));
@@ -2121,10 +2170,15 @@ export class BreachpointGame {
     const viewerTeam: Team = viewer?.team ?? "wardens";
     const teamCache = this.lastSeenByTeam[viewerTeam];
 
+    const viewerDirect = forPlayerId ? this.directLosByViewer.get(forPlayerId) : undefined;
+
     const players: PlayerSnapshot[] = [...this.players.values()].map((p) => {
       const isAlly = p.team === viewerTeam;
       const seenEntry = teamCache.get(p.id);
       const spotted = isAlly || Boolean(seenEntry && this.now - seenEntry.at < 0.35);
+      const seenDirectly = isAlly || Boolean(viewerDirect?.has(p.id));
+      // Suppress exact coordinates of unspotted living opponents so clients & drone cam cannot leak them!
+      const hidden = !isAlly && p.alive && !spotted;
 
       return {
         id: p.id,
@@ -2133,17 +2187,17 @@ export class BreachpointGame {
         kind: p.kind,
         connected: p.connected,
         alive: p.alive,
-        hp: Math.round(p.hp),
+        hp: hidden ? p.maxHp : Math.round(p.hp),
         maxHp: p.maxHp,
-        armor: Math.round(p.armor),
-        x: Number(p.x.toFixed(2)),
-        y: Number(p.y.toFixed(2)),
-        z: Number(p.z.toFixed(2)),
-        vx: Number(p.vx.toFixed(2)),
-        vy: Number(p.vy.toFixed(2)),
-        vz: Number(p.vz.toFixed(2)),
-        yaw: Number(p.yaw.toFixed(3)),
-        pitch: Number(p.pitch.toFixed(3)),
+        armor: hidden ? 100 : Math.round(p.armor),
+        x: hidden ? 0 : Number(p.x.toFixed(2)),
+        y: hidden ? -100 : Number(p.y.toFixed(2)),
+        z: hidden ? 0 : Number(p.z.toFixed(2)),
+        vx: hidden ? 0 : Number(p.vx.toFixed(2)),
+        vy: hidden ? 0 : Number(p.vy.toFixed(2)),
+        vz: hidden ? 0 : Number(p.vz.toFixed(2)),
+        yaw: hidden ? 0 : Number(p.yaw.toFixed(3)),
+        pitch: hidden ? 0 : Number(p.pitch.toFixed(3)),
         scale: Number(this.effectiveScale(p).toFixed(2)),
         weapon: p.weapon,
         ammo: this.getAmmo(p),
@@ -2155,14 +2209,16 @@ export class BreachpointGame {
         deaths: p.deaths,
         assists: p.assists,
         zone: isAlly || spotted ? zoneAt(p.x, p.z) : "MID",
-        speaking: p.speaking,
-        flashed: Number(p.flashed.toFixed(2)),
-        muzzleFlash: Number(p.muzzleFlash.toFixed(2)),
-        hitFlash: Number(p.hitFlash.toFixed(2)),
+        speaking: isAlly ? p.speaking : false,
+        flashed: hidden ? 0 : Number(p.flashed.toFixed(2)),
+        muzzleFlash: hidden ? 0 : Number(p.muzzleFlash.toFixed(2)),
+        hitFlash: hidden ? 0 : Number(p.hitFlash.toFixed(2)),
         deathTime: Number(p.deathTime.toFixed(2)),
-        crouching: p.crouching,
-        scoped: p.scoped,
+        crouching: hidden ? false : p.crouching,
+        scoped: hidden ? false : p.scoped,
         spotted,
+        seenDirectly,
+        hidden,
         aiOrder: isAlly ? p.aiOrder : undefined,
       };
     });

@@ -46,7 +46,8 @@ describe("Composable live modification engine", () => {
     expect(stairs[0]?.type).toBe("spawn");
     if (stairs[0]?.type === "spawn") {
       expect(stairs[0].spec.kind).toBe("stairs");
-      expect(stairs[0].spec.h).toBeGreaterThan(4);
+      expect(stairs[0].spec.preferRoof).toBe(true);
+      expect(stairs[0].spec.h).toBeUndefined();
     }
 
     // 6. Bind Q to grenade

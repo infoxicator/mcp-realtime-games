@@ -541,6 +541,10 @@ window.addEventListener("keydown", (e) => {
     link?.send({ type: "grenade" });
     return;
   }
+  if (key === "f") {
+    link?.send({ type: "grenade", kind: "smoke" });
+    return;
+  }
 
   if (key === "v") {
     const pt = renderer?.getCrosshairAimPoint();

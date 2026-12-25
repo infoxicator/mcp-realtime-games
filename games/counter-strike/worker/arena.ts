@@ -22,6 +22,7 @@ const MESSAGES_A_SECOND = 90;
 
 /** Only public live-mod actions are visible to opposing players; tactical orders stay strictly squad-private. */
 const PUBLIC_TRACE_TOOLS = new Set([
+  "apply_live_mod",
   "modify_game_rules",
   "modify_player",
   "spawn_map_object",
@@ -260,9 +261,11 @@ export class Arena extends DurableObject<Env> {
         }
         state.who = { role: "pov" };
         ws.serializeAttachment(state.who);
+        // Always reset vision-live when a new/replacement POV takes ownership until its own WebRTC stream goes live!
+        this.game.setAiVisionLive(false);
         this.game.setAiConnected(true);
         for (const trace of this.traces.slice(-10)) this.send(ws, { type: "trace", trace });
-        this.send(ws, { type: "snapshot", snapshot: this.game.snapshot(AI_PLAYER_ID) });
+        this.broadcastSnapshots();
         break;
       }
 
@@ -297,7 +300,7 @@ export class Arena extends DurableObject<Env> {
 
       case "grenade": {
         if (state.who.role !== "human") return;
-        this.game.throwGrenade(state.who.playerId);
+        this.game.throwGrenade(state.who.playerId, msg.kind);
         break;
       }
 
@@ -455,9 +458,13 @@ export class Arena extends DurableObject<Env> {
     }
   }
 
+  private tickAcc = 0;
+
   private ensureLoop() {
     if (this.loop || !this.game || this.sockets.size === 0) return;
     this.lastTick = Date.now();
+    this.tickAcc = 0;
+    const fixedDt = TICK_MS / 1000;
     this.loop = setInterval(() => {
       if (!this.game || this.sockets.size === 0) {
         if (this.loop) clearInterval(this.loop);
@@ -465,10 +472,16 @@ export class Arena extends DurableObject<Env> {
         return;
       }
       const now = Date.now();
-      const dt = Math.min(0.1, Math.max(0.015, (now - this.lastTick) / 1000));
+      const elapsed = Math.min(0.15, Math.max(0.005, (now - this.lastTick) / 1000));
       this.lastTick = now;
-      this.game.step(dt);
-      this.broadcastSnapshots();
+      this.tickAcc += elapsed;
+      let stepped = false;
+      while (this.tickAcc >= fixedDt) {
+        this.game.step(fixedDt);
+        this.tickAcc -= fixedDt;
+        stepped = true;
+      }
+      if (stepped) this.broadcastSnapshots();
     }, TICK_MS);
   }
 

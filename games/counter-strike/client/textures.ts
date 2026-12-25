@@ -190,12 +190,40 @@ function createSandstone(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTex
     }
   }
 
+  // Weathered stucco patches, dark desert water streaks & subtle hairline cracks (classic Dust II / Mirage character!)
+  for (let i = 0; i < 6; i++) {
+    const px = rand() * 440 + 20;
+    const py = rand() * 340 + 40;
+    const pr = 22 + rand() * 48;
+    const patch = ctx.createRadialGradient(px, py, 4, px, py, pr);
+    patch.addColorStop(0, i % 2 === 0 ? "rgba(244,230,204,0.34)" : "rgba(116,84,50,0.22)");
+    patch.addColorStop(1, "rgba(180,150,110,0)");
+    ctx.fillStyle = patch;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "rgba(82, 58, 34, 0.28)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    let cx = rand() * 460 + 25;
+    let cy = rand() * 360 + 30;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let seg = 0; seg < 4; seg++) {
+      cx += (rand() - 0.5) * 38;
+      cy += 14 + rand() * 24;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
+
   // Plaster patches & subtle base AO
-  const ao = ctx.createLinearGradient(0, 350, 0, 512);
-  ao.addColorStop(0, "rgba(75,52,28,0)");
-  ao.addColorStop(1, "rgba(75,52,28,0.28)");
+  const ao = ctx.createLinearGradient(0, 330, 0, 512);
+  ao.addColorStop(0, "rgba(68,46,24,0)");
+  ao.addColorStop(1, "rgba(68,46,24,0.38)");
   ctx.fillStyle = ao;
-  ctx.fillRect(0, 350, 512, 162);
+  ctx.fillRect(0, 330, 512, 182);
 
   // Subtle upper cornice band
   ctx.fillStyle = "rgba(255,248,230,0.24)";
@@ -248,6 +276,56 @@ function createPlaster(siteMark?: "A" | "B"): THREE.CanvasTexture {
     ctx.restore();
   }
   return toTex(c, 1, 1, true);
+}
+
+/** Oversized distressed Counter-Strike spray-painted directional bombsite stencil decal! */
+export function createCalloutDecal(title: string, subtitle: string, color: string): THREE.MeshBasicMaterial {
+  const [c, ctx] = makeCanvas(512, 256);
+  ctx.clearRect(0, 0, 512, 256);
+
+  const halo = ctx.createRadialGradient(256, 122, 16, 256, 122, 195);
+  halo.addColorStop(0, "rgba(22, 16, 10, 0.34)");
+  halo.addColorStop(1, "rgba(22, 16, 10, 0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 512, 256);
+
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "rgba(24, 16, 10, 0.72)";
+  ctx.lineWidth = 10;
+  ctx.font = "900 132px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.strokeText(title, 256, 108);
+  ctx.fillText(title, 256, 108);
+
+  ctx.font = "900 38px system-ui, sans-serif";
+  ctx.fillStyle = "#f8eedc";
+  ctx.strokeText(subtitle, 256, 198);
+  ctx.fillText(subtitle, 256, 198);
+
+  // Stencil weathering speckles so paint looks sun-faded onto sandstone
+  ctx.globalCompositeOperation = "destination-out";
+  let s = title.charCodeAt(0) * 97 + 13;
+  for (let i = 0; i < 420; i++) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const rx = (s / 4294967296) * 512;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const ry = (s / 4294967296) * 256;
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(rx, ry, 4, 4);
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
 }
 
 /** Organic Mediterranean desert courtyard ground — NO checkerboard! */

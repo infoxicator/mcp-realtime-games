@@ -271,6 +271,17 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
 
   // --- Composable Live Game Modification Tools ---
   registerOrder(
+    "apply_live_mod",
+    "Apply a compound live game modification in one Undo transaction",
+    "Execute a multi-part live request atomically (e.g. 'build a ramp onto that roof and give me a rocket launcher', 'add a trampoline and make everyone tiny', 'bind q to smoke') so one Undo reverses the entire request!",
+    {
+      request: z.string().max(240).describe("Natural-language live modification request (supports multi-clause combinations)."),
+      player_name: z.string().optional().describe("Player whose crosshair/loadout to target (defaults to the human host)."),
+    },
+    ({ request, player_name }) => ({ do: "apply_mod_text", request, playerName: player_name }),
+  );
+
+  registerOrder(
     "modify_game_rules",
     "Modify global game rules live",
     "Live-modify physics, player scale, weapons, grenades, keybinds, or mutators for ALL players without restarting!",

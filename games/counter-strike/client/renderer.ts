@@ -22,7 +22,7 @@ import {
   type WeaponId,
 } from "../shared/protocol";
 import { buildViewmodel, createMuzzleFlash, muzzleOffset, Soldier, soldierAssetsReady } from "./soldiers";
-import { createMaterialPalette, type MaterialPalette } from "./textures";
+import { createCalloutDecal, createMaterialPalette, type MaterialPalette } from "./textures";
 
 interface SoldierRig {
   soldier: Soldier;
@@ -537,19 +537,60 @@ export class SunfallRenderer {
       this.scene.add(pot, tree);
     }
 
-    // Distant Mediterranean skyline buildings outside perimeter
+    // Oversized classic Counter-Strike spray-painted directional bombsite callouts on sandstone Mid & Site walls!
+    const callouts: [number, number, number, number, string, string, string][] = [
+      [10.94, 3.05, 5.5, -Math.PI / 2, "A →", "BOMBSITE A", "#ea580c"],
+      [-10.94, 3.05, 5.5, Math.PI / 2, "← B", "BOMBSITE B", "#0284c7"],
+      [20.0, 2.8, -3.06, Math.PI, "SITE A", "DEFEND / PLANT", "#f97316"],
+      [-20.0, 2.8, -3.06, Math.PI, "SITE B", "DEFEND / PLANT", "#38bdf8"],
+    ];
+    for (const [cx, cy, cz, ry, title, sub, color] of callouts) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.3), createCalloutDecal(title, sub, color));
+      sign.position.set(cx, cy, cz);
+      sign.rotation.y = ry;
+      this.scene.add(sign);
+    }
+
+    // Distant Mediterranean skyline buildings with varied silhouettes (parapets, clay domes, water towers, antennas!)
     const skylineMat = new THREE.MeshStandardMaterial({ color: "#d5bc96", roughness: 0.92 });
-    for (const [tx, th, tz, tw, td] of [
+    const skylineTrim = new THREE.MeshStandardMaterial({ color: "#bfa178", roughness: 0.9 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.65, metalness: 0.35 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: "#c26a3d", roughness: 0.72 });
+    for (const [idx, [tx, th, tz, tw, td]] of ([
       [-52, 22, -46, 14, 12],
       [52, 25, -48, 14, 14],
       [54, 17, 18, 12, 16],
       [-54, 19, 26, 14, 14],
       [0, 16, -54, 24, 12],
       [0, 15, 54, 22, 12],
-    ]) {
+      [-28, 19, 52, 13, 12],
+      [28, 21, 52, 14, 12],
+    ] as [number, number, number, number, number][]).entries()) {
       const bldg = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), skylineMat);
       bldg.position.set(tx, th / 2, tz);
       this.scene.add(bldg);
+
+      // Stepped rooftop parapet / upper penthouse block
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(tw * 0.72, 2.4, td * 0.72), skylineTrim);
+      crown.position.set(tx + (idx % 2 === 0 ? -1.2 : 1.2), th + 1.2, tz);
+      this.scene.add(crown);
+
+      if (idx % 3 === 0) {
+        const roofDome = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.min(tw, td) * 0.28, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+          domeMat,
+        );
+        roofDome.position.set(tx, th + 2.3, tz);
+        this.scene.add(roofDome);
+      } else if (idx % 3 === 1) {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 2.6, 10), tankMat);
+        tank.position.set(tx + 2.2, th + 3.6, tz);
+        this.scene.add(tank);
+      } else {
+        const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 6.5, 6), tankMat);
+        mastPole.position.set(tx - 2, th + 5.2, tz);
+        this.scene.add(mastPole);
+      }
     }
 
     // Glowing Bombsite A & B floor boundary rings
@@ -976,7 +1017,7 @@ export class SunfallRenderer {
       const root = rig.soldier.root;
       const hideSelf = camMode === "first_person" && viewer && p.id === viewer.id;
       const showCorpse = !p.alive && p.deathTime < 2.2;
-      root.visible = (p.alive || showCorpse) && !hideSelf;
+      root.visible = (p.alive || showCorpse) && !hideSelf && !p.hidden;
       if (!root.visible) continue;
 
       // Smooth interpolation for remote players

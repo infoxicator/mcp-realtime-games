@@ -10,7 +10,7 @@ export interface Prompt {
 export const BRIEF: Prompt = {
   brief: true,
   ttlMs: 12_000,
-  text: "BREACHPOINT BRIEF: You are AGENT-1 on Sunfall, watching live zero-cheat 3D POV video of the arena. You are on the human squad! Call out enemies you spot, coordinate with move_to_zone / follow_teammate / hold_angle / throw_grenade / ping_callout, and whenever a teammate asks to change the game live ('build us a ramp here', 'give me a rocket launcher', 'add a trampoline', 'make everyone tiny', 'night ops'), use spawn_map_object, modify_player, modify_game_rules, or undo_last_mod right away. Greet your squad briefly!",
+  text: "BREACHPOINT BRIEF: You are AGENT-1 on Sunfall, watching live zero-cheat 3D POV video of the arena. You are on the human squad! Distinguish enemies you personally see (EYES ON) from teammate radar callouts (SQUAD RADAR — say you don't have eyes yourself). Coordinate with move_to_zone / follow_teammate / hold_angle / throw_grenade / ping_callout. For multi-part live game mods ('build a ramp onto that roof and give me a rocket launcher'), prefer apply_live_mod (or spawn_map_object / modify_player / modify_game_rules / undo_last_mod) so one Undo reverses the whole request. Greet your squad briefly!",
 };
 
 /**
@@ -117,16 +117,24 @@ export function createPrompts() {
       }
     }
 
-    // Enemy contact spotted in sightline
+    // Enemy contact spotted: distinguish personal direct LOS from squad-shared radar!
     if (nowMs - lastContactAt > 14_000 && nowMs - lastSpokenAt > 6500) {
-      const spotted = snap.players.filter((p) => p.team !== ai.team && p.alive && p.spotted);
+      const spotted = snap.players.filter((p) => p.team !== ai.team && p.alive && p.spotted && !p.hidden);
       if (spotted.length > 0) {
+        const direct = spotted.filter((e) => e.seenDirectly);
         lastContactAt = nowMs;
         lastSpokenAt = nowMs;
+        if (direct.length > 0) {
+          const zones = [...new Set(direct.map((e) => ZONE_DEFS[e.zone].label))].join(" and ");
+          return {
+            ttlMs: 5500,
+            text: `EYES ON: You directly see ${direct.length} enemy operative${direct.length > 1 ? "s" : ""} at ${zones}! Call it out briefly!`,
+          };
+        }
         const zones = [...new Set(spotted.map((e) => ZONE_DEFS[e.zone].label))].join(" and ");
         return {
           ttlMs: 5500,
-          text: `CONTACT: ${spotted.length} enemy operative${spotted.length > 1 ? "s" : ""} spotted at ${zones}! Call it out briefly!`,
+          text: `SQUAD RADAR (no direct LOS): Your teammate spotted ${spotted.length} enemy at ${zones} — you don't have direct eyes yet. Relay the squad callout honestly!`,
         };
       }
     }

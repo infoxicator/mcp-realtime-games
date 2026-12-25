@@ -217,4 +217,132 @@ describe("Breachpoint v2 simulation, zero-cheat vision, composable mods & AI co-
     const ai = snap.players.find((p) => p.id === AI_PLAYER_ID)!;
     expect(Math.hypot(ai.x - human.x, ai.z - human.z)).toBeLessThan(6.0);
   });
+
+  it("FINAL GATE 1: Voice sequential mod tools & apply_mod_text undo in ONE step, and rooftop ramps scale to 6.2m dividers", () => {
+    const game = new BreachpointGame("VUND", () => 0.5);
+    const h1 = game.joinHuman("h1", "Ruben", "wardens");
+    game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+
+    // Aim at the 6.2m east divider wall (div-e-lower: x 11..13, z -2..14, maxY 6.2)
+    h1.x = 2;
+    h1.y = 0;
+    h1.z = 6;
+    h1.yaw = -Math.PI / 2; // looking +X toward x = 11 divider wall
+    h1.pitch = 0.25;
+
+    // Sequential Voice tool calls: spawn_object then modify_player
+    const sRes = game.executeAiCommand({ do: "spawn_object", spec: { kind: "ramp", atCrosshair: true } });
+    expect(sRes.status).toBe("ok");
+    const ramp = game.objects.find((o) => o.kind === "ramp")!;
+    expect(ramp.h).toBeCloseTo(6.2, 1);
+
+    const mRes = game.executeAiCommand({
+      do: "modify_player",
+      playerName: "Ruben",
+      override: { weapon: "rocket_launcher" },
+      summary: "Equipped RPG-7",
+    });
+    expect(mRes.status).toBe("ok");
+    expect(h1.weapon).toBe("rocket_launcher");
+
+    // ONE Voice Undo reverses BOTH the RPG AND the ramp!
+    const uRes = game.executeAiCommand({ do: "undo_mod" });
+    expect(uRes.status).toBe("ok");
+    expect(game.objects.some((o) => o.kind === "ramp")).toBe(false);
+    expect(h1.weapon).toBe("carbine");
+
+    // Compound apply_mod_text ("put stairs to the roof and give me a rocket launcher") also hits 6.2m & undoes cleanly
+    const cRes = game.executeAiCommand({
+      do: "apply_mod_text",
+      request: "put stairs to the roof and give me a rocket launcher",
+      playerName: "Ruben",
+    });
+    expect(cRes.status).toBe("ok");
+    expect(game.objects.find((o) => o.kind === "stairs")?.h).toBeCloseTo(6.2, 1);
+    expect(h1.weapon).toBe("rocket_launcher");
+    game.executeAiCommand({ do: "undo_mod" });
+    expect(game.objects.length).toBe(0);
+    expect(h1.weapon).toBe("carbine");
+  });
+
+  it("FINAL GATE 2: smokes stay accurate under 45/55ms jitter, succeed in active 3v3 Tunnels combat, and survive follow_teammate", () => {
+    // 1. Mid smoke under alternating 45ms / 55ms tick jitter
+    const gMid = new BreachpointGame("JITT", () => 0.5);
+    gMid.joinHuman("h1", "Ruben", "wardens");
+    gMid.startMatch({ mode: "tdm", botsPerTeam: 0 });
+    gMid.executeAiCommand({ do: "throw_grenade", zone: "MID", kind: "smoke" });
+    // Immediately follow with follow_teammate ("Smoke Mid and follow me") — must NOT cancel queued smoke!
+    gMid.executeAiCommand({ do: "follow_teammate", name: "Ruben" });
+
+    let midLanded: { x: number; z: number } | null = null;
+    for (let i = 0; i < 360; i++) {
+      gMid.step(i % 2 === 0 ? 0.045 : 0.055);
+      const smoke = gMid.grenades.find((g) => g.kind === "smoke" && g.detonated);
+      if (smoke) {
+        midLanded = { x: smoke.x, z: smoke.z };
+        break;
+      }
+    }
+    expect(midLanded).not.toBeNull();
+    expect(Math.hypot(midLanded!.x - 0, midLanded!.z - 0)).toBeLessThan(4.5);
+
+    // 2. Tunnels smoke in active 3-bot-per-team combat within 18 seconds
+    const gTun = new BreachpointGame("TUNC", () => 0.5);
+    gTun.joinHuman("h1", "Ruben", "wardens");
+    gTun.startMatch({ mode: "tdm", botsPerTeam: 3, botSkill: "easy" });
+    gTun.executeAiCommand({ do: "throw_grenade", zone: "TUNNELS", kind: "smoke" });
+
+    let tunLanded: { x: number; z: number } | null = null;
+    for (let i = 0; i < 360; i++) {
+      gTun.step(0.05);
+      const smoke = gTun.grenades.find((g) => g.kind === "smoke" && g.detonated);
+      if (smoke) {
+        tunLanded = { x: smoke.x, z: smoke.z };
+        break;
+      }
+    }
+    expect(tunLanded).not.toBeNull();
+    expect(Math.hypot(tunLanded!.x - -24, tunLanded!.z - 14)).toBeLessThan(4.5);
+  });
+
+  it("FINAL GATE 3: separates personal AI sight from squad radar and suppresses unspotted opponent coordinates", () => {
+    const game = new BreachpointGame("SIGHT", () => 0.5);
+    const h1 = game.joinHuman("h1", "Ruben", "wardens");
+    const r1 = game.joinHuman("r1", "Bandit", "raiders");
+    const r2 = game.joinHuman("r2", "Ghost", "raiders");
+    game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+
+    const ai = game.players.get(AI_PLAYER_ID)!;
+    // AGENT-1 is in Tunnels (no LOS to A Site)
+    ai.x = -24;
+    ai.z = 14;
+    ai.yaw = 0;
+    // Human ally Ruben is on A Site staring directly at Raider r1
+    h1.x = 20;
+    h1.z = -14;
+    h1.yaw = 0;
+    r1.x = 20;
+    r1.z = -20;
+    // Raider r2 is completely hidden in Raiders Spawn behind walls
+    r2.x = 4;
+    r2.z = 30;
+
+    game.step(0.05);
+
+    const aiSnap = game.snapshot(AI_PLAYER_ID);
+    const r1InAi = aiSnap.players.find((p) => p.id === r1.id)!;
+    const r2InAi = aiSnap.players.find((p) => p.id === r2.id)!;
+
+    // r1 is shared by Ruben's squad radar, NOT directly seen by AGENT-1!
+    expect(r1InAi.spotted).toBe(true);
+    expect(r1InAi.seenDirectly).toBe(false);
+    expect(r1InAi.hidden).toBe(false);
+
+    // r2 is unspotted -> exact coordinates MUST be suppressed!
+    expect(r2InAi.spotted).toBe(false);
+    expect(r2InAi.hidden).toBe(true);
+    expect(r2InAi.x).toBe(0);
+    expect(r2InAi.y).toBe(-100);
+    expect(r2InAi.z).toBe(0);
+  });
 });

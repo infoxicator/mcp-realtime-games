@@ -121,7 +121,7 @@ export function drawMinimap(
   // Players (ZERO CHEAT: enemies only appear when spotted!)
   const me = snap.players.find((p) => p.id === snap.youId);
   for (const p of snap.players) {
-    if (!p.alive) continue;
+    if (!p.alive || p.hidden) continue;
     const isMe = p.id === snap.youId;
     const isAi = p.id === AI_PLAYER_ID;
     const isAlly = me ? p.team === me.team : p.team === "wardens";
@@ -230,9 +230,11 @@ export function drawAiPovOverlay(
   // Zero-cheat minimap
   drawMinimap(ctx, snap, 18, 68, 184);
 
-  // Squad & spotted contacts card below minimap (gives ChatGPT readable teammate + spotted info!)
+  // Squad & spotted contacts card below minimap: explicitly separate personal LOS ("EYES ON") from squad radar!
   const allies = snap.players.filter((p) => ai && p.team === ai.team && p.id !== ai.id && p.kind === "human");
-  const spottedEnemies = snap.players.filter((p) => ai && p.team !== ai.team && p.alive && p.spotted);
+  const spottedEnemies = snap.players.filter((p) => ai && p.team !== ai.team && p.alive && p.spotted && !p.hidden);
+  const directEyes = spottedEnemies.filter((e) => e.seenDirectly);
+  const squadOnly = spottedEnemies.filter((e) => !e.seenDirectly);
   const lines: { text: string; color: string }[] = [];
   for (const h of allies.slice(0, 2)) {
     lines.push({
@@ -240,10 +242,15 @@ export function drawAiPovOverlay(
       color: h.hp < 45 ? "#fca5a5" : "#7dd3fc",
     });
   }
-  if (spottedEnemies.length > 0) {
-    const zones = [...new Set(spottedEnemies.map((e) => ZONE_DEFS[e.zone].shortLabel))].join(", ");
-    lines.push({ text: `SPOTTED: ${spottedEnemies.length} enemy in ${zones}`, color: "#fb923c" });
-  } else {
+  if (directEyes.length > 0) {
+    const zones = [...new Set(directEyes.map((e) => ZONE_DEFS[e.zone].shortLabel))].join(", ");
+    lines.push({ text: `EYES ON: ${directEyes.length} enemy in ${zones}`, color: "#fb923c" });
+  }
+  if (squadOnly.length > 0) {
+    const zones = [...new Set(squadOnly.map((e) => ZONE_DEFS[e.zone].shortLabel))].join(", ");
+    lines.push({ text: `SQUAD RADAR: ${squadOnly.length} in ${zones} (no LOS)`, color: "#facc15" });
+  }
+  if (directEyes.length === 0 && squadOnly.length === 0) {
     lines.push({ text: "No confirmed contacts", color: "#94a3b8" });
   }
   if (snap.bomb) {

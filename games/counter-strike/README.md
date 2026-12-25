@@ -33,7 +33,7 @@ Open **<http://127.0.0.1:8787>**, copy the `/room/ABCD` invite link for friends,
 | Move / Jump / Crouch | `W A S D` · `Space` · `Shift` |
 | Aim / Fire / Sniper Scope | Mouse (click to lock) · Left-Click · Right-Click |
 | Reload | `R` |
-| Throw Grenade (modifiable live!) | `G` (default — rebindable live via mods) |
+| Throw Grenade (modifiable live!) / Throw Tactical Smoke | `G` (rebindable via mods) · `F` (instant Smoke) |
 | Tactical Loadout (AK-47 / M4A1-S / AWP / Nova / Deagle) | `B` or `1`–`5` |
 | **Live Game Modifier Console** | `M` |
 | Tactical 3D Ping | `V` |
@@ -97,7 +97,7 @@ ChatGPT Voice ── MCP tools (tactics + live mods) ──► Worker /mcp ─�
 
 - **Session:** `play_breachpoint`, `start_match`
 - **Tactical Co-op:** `move_to_zone`, `follow_teammate`, `hold_angle`, `engage_combat`, `throw_grenade`, `select_weapon`, `ping_callout`, `send_radio`, `set_camera_mode` (`first_person` / `tactical_drone`)
-- **Live Game Modification:** `modify_game_rules`, `set_atmosphere`, `spawn_map_object`, `clear_map_objects`, `apply_mod_preset`, `reset_mods`
+- **Live Game Modification:** `apply_live_mod` (atomic multi-part Voice mod), `modify_game_rules`, `modify_player`, `set_atmosphere`, `spawn_map_object`, `clear_map_objects`, `apply_mod_preset`, `undo_last_mod`, `reset_mods`
 
 ---
 

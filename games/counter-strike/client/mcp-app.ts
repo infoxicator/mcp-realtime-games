@@ -27,10 +27,16 @@ let seat = "";
 let origin = "";
 let room = "";
 let drawnAt = 0;
-let sessionStartedAt = Date.now();
+let visionLiveSince: number | null = null;
 let cameraOverride: CameraMode | undefined;
 const nextPrompt = createPrompts();
 const traces = new TraceLog();
+
+function resetToolCheck() {
+  const tCheck = el("check-tool");
+  tCheck.dataset.ok = "false";
+  tCheck.textContent = "2. Tool check: ask Voice to ping Mid";
+}
 
 const app = new App({ name: "breachpoint-ai-pov", version: "0.2.0" }, {});
 
@@ -46,6 +52,10 @@ const stream = createStream(outputCanvas, {
     const vCheck = el("check-vision");
     vCheck.dataset.ok = String(live);
     vCheck.textContent = live ? "1. Vision: Live 15fps" : "1. Vision: Waiting";
+
+    // Require a fresh successful tool execution AFTER the current vision stream connects (reset on disconnect/reconnect!)
+    visionLiveSince = live ? Date.now() : null;
+    resetToolCheck();
 
     if (live) say(BRIEF);
   },
@@ -137,7 +147,7 @@ function receive(msg: ServerMessage) {
   } else if (msg.type === "trace") {
     traces.add(msg.trace);
     traces.render(el("trace"));
-    if (msg.trace.status === "ok" && msg.trace.at >= sessionStartedAt) {
+    if (stream.live && visionLiveSince !== null && msg.trace.status === "ok" && msg.trace.at >= visionLiveSince) {
       const tCheck = el("check-tool");
       tCheck.dataset.ok = "true";
       tCheck.textContent = `2. Tool verified: ${msg.trace.tool} (${msg.trace.latencyMs}ms)`;
@@ -155,7 +165,8 @@ function joinSeat(meta: Record<string, unknown> | undefined) {
   seat = nextSeat;
   origin = nextOrigin;
   room = seat.slice(0, 4);
-  sessionStartedAt = Date.now();
+  visionLiveSince = null;
+  resetToolCheck();
   el("room").textContent = `ROOM ${room}`;
   link?.close();
   const wsOrigin = origin.replace(/^http/, "ws");

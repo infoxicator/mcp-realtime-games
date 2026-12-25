@@ -291,7 +291,7 @@ function parseSingleClause(raw: string): ParsedModAction[] {
         kind,
         ...(zone ? { zone } : {}),
         atCrosshair,
-        ...(wantsRoofHeight && (kind === "ramp" || kind === "stairs") ? { h: 5.4, d: 8.5, w: 3.4 } : {}),
+        ...(wantsRoofHeight && (kind === "ramp" || kind === "stairs") ? { preferRoof: true, w: 3.4 } : {}),
         ...(kind === "jump_pad" && /\btrampoline|super|mega|huge/i.test(low) ? { bouncePower: 18 } : {}),
       };
       actions.push({

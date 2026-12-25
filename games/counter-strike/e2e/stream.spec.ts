@@ -57,8 +57,16 @@ test("AGENT-1 streams live 1280x720 3D WebRTC video over io.modelcontextprotocol
   await expect(app.locator("#check-vision")).toHaveText("1. Vision: Live 15fps");
   await expect(app.locator("#check-tool")).toContainText("2. Tool verified:");
 
-  // Disconnect POV -> human HUD must return to AUTOPILOT!
+  // FINAL GATE 4: Opening a replacement POV resets LIVE VISION back to APP OPEN until the new stream goes live!
+  const replacementPage = await openHost(browser, baseURL!, opened);
+  const replacementApp = replacementPage.frameLocator("#app");
+  await expect(replacementApp.locator("#room")).toHaveText(`ROOM ${room}`);
+  await expect(humanPage.locator("#hud-ai-status")).toContainText("[APP OPEN]", { timeout: 10_000 });
+  await expect(replacementApp.locator("#check-tool")).toContainText("2. Tool check:");
+
+  // Disconnect replacement POV -> human HUD must return to AUTOPILOT!
   await page.close();
+  await replacementPage.close();
   await expect(humanPage.locator("#hud-ai-status")).toContainText("[AUTOPILOT]", { timeout: 10_000 });
   await humanCtx.close();
 });
