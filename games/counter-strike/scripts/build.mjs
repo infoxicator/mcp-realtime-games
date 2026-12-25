@@ -14,7 +14,7 @@ const shared = {
   minify: true,
   legalComments: "none",
   logLevel: "warning",
-  loader: { ".glb": "binary" },
+  loader: { ".glb": "binary", ".webp": "binary" },
 };
 
 await build({ ...shared, entryPoints: ["client/web.ts"], outfile: "dist/app.js" });

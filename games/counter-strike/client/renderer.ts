@@ -1,9 +1,4 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import fpAk47GlbBytes from "../assets/fp-ak47.glb";
-import fpCarbineGlbBytes from "../assets/fp-carbine.glb";
-import operatorCtGlbBytes from "../assets/operator-ct.glb";
-import operatorTGlbBytes from "../assets/operator-t.glb";
 import {
   BOMB_SITES,
   CROUCH_EYE_HEIGHT,
@@ -26,26 +21,16 @@ import {
   type Vec3,
   type WeaponId,
 } from "../shared/protocol";
+import { buildViewmodel, createMuzzleFlash, muzzleOffset, Soldier, soldierAssetsReady } from "./soldiers";
 import { createMaterialPalette, type MaterialPalette } from "./textures";
 
 interface SoldierRig {
-  root: THREE.Group;
-  body: THREE.Group;
-  head: THREE.Object3D;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  leftKnee: THREE.Object3D | null;
-  rightKnee: THREE.Object3D | null;
-  weaponGroup: THREE.Group;
-  muzzle: THREE.Mesh;
+  soldier: Soldier;
   label: THREE.Sprite;
   labelText: string;
   labelHp: number;
   team: string;
-  weapon: WeaponId;
   isAi: boolean;
-  hasGlb: boolean;
-  hitMats: THREE.MeshStandardMaterial[];
   interpPos: THREE.Vector3;
   interpYaw: number;
 }
@@ -170,362 +155,25 @@ function makeNameplateTexture(name: string, team: string, isAi: boolean, hp: num
   return tex;
 }
 
-/** Sleek sculpted weapon meshes (cylindrical barrels, rails, sights, RPG-7, Plasma Katana, sculpted arms). */
-function buildWeaponMesh(weapon: WeaponId, withHands = true): THREE.Group {
-  const g = new THREE.Group();
-  const darkMetal = new THREE.MeshStandardMaterial({ color: "#364152", metalness: 0.42, roughness: 0.36 });
-  const gunmetal = new THREE.MeshStandardMaterial({ color: "#64748b", metalness: 0.55, roughness: 0.3 });
-  const wood = new THREE.MeshStandardMaterial({ color: "#a8622e", roughness: 0.62 });
-  const glove = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.85 });
-  const sleeve = new THREE.MeshStandardMaterial({ color: "#2b4a73", roughness: 0.78 });
-  const accentColor =
-    weapon === "rocket_launcher"
-      ? "#fb923c"
-      : weapon === "laser_blade"
-        ? "#22d3ee"
-        : weapon === "sniper"
-          ? "#a855f7"
-          : "#22d3ee";
-  const accent = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    emissive: accentColor,
-    emissiveIntensity: weapon === "laser_blade" ? 1.4 : 0.45,
-    roughness: 0.25,
-  });
+const VIEWMODEL_SCALE = 0.86;
 
-  if (withHands) {
-    // Sculpted cylindrical tactical forearms & rounded gloves
-    const rForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.28, 10), sleeve);
-    rForearm.rotation.set(Math.PI / 2 - 0.22, 0, -0.15);
-    rForearm.position.set(0.045, -0.13, 0.22);
-    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), glove);
-    rHand.scale.set(0.95, 0.85, 1.25);
-    rHand.position.set(0.01, -0.085, 0.07);
-    g.add(rForearm, rHand);
-
-    if (weapon !== "deagle" && weapon !== "laser_blade") {
-      const lForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.046, 0.32, 10), sleeve);
-      lForearm.rotation.set(Math.PI / 2 - 0.25, 0.48, 0.1);
-      lForearm.position.set(-0.14, -0.14, -0.06);
-      const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), glove);
-      lHand.scale.set(1.0, 0.85, 1.2);
-      lHand.position.set(-0.045, -0.055, -0.23);
-      g.add(lForearm, lHand);
-    }
-  }
-
-  if (weapon === "laser_blade") {
-    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.28, 10), gunmetal);
-    hilt.position.set(0, -0.04, -0.05);
-    hilt.rotation.x = -0.35;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.045), darkMetal);
-    guard.position.set(0, 0.08, -0.1);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.72, 0.062), accent);
-    blade.position.set(0, 0.42, -0.22);
-    blade.rotation.x = -0.35;
-    const core = new THREE.Mesh(
-      new THREE.BoxGeometry(0.01, 0.7, 0.03),
-      new THREE.MeshBasicMaterial({ color: "#ecfeff" }),
-    );
-    core.position.copy(blade.position);
-    core.rotation.copy(blade.rotation);
-    g.add(hilt, guard, blade, core);
-  } else if (weapon === "rocket_launcher") {
-    const tube = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062, 0.062, 0.92, 14),
-      new THREE.MeshStandardMaterial({ color: "#4d6145", roughness: 0.55, metalness: 0.25 }),
-    );
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, 0.04, -0.12);
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.072, 0.26, 12), accent);
-    cone.rotation.x = -Math.PI / 2;
-    cone.position.set(0, 0.04, -0.68);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 14), darkMetal);
-    band.rotation.x = Math.PI / 2;
-    band.position.set(0, 0.04, -0.42);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.14, 0.07), darkMetal);
-    grip.position.set(0, -0.07, -0.05);
-    g.add(tube, cone, band, grip);
-  } else if (weapon === "deagle") {
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.34), gunmetal);
-    slide.position.set(0, 0.04, -0.05);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 10), darkMetal);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.045, -0.23);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.14, 0.076), darkMetal);
-    grip.position.set(0, -0.05, 0.06);
-    grip.rotation.x = 0.22;
-    g.add(slide, barrel, grip);
-  } else if (weapon === "sniper") {
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.07, 0.095, 0.54),
-      new THREE.MeshStandardMaterial({ color: "#3d6b52", roughness: 0.52 }),
-    );
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.019, 0.7, 12), gunmetal);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.028, -0.52);
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.32, 14), darkMetal);
-    scope.rotation.x = Math.PI / 2;
-    scope.position.set(0, 0.11, -0.08);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.015, 14), accent);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.set(0, 0.11, 0.085);
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.12, 0.1), darkMetal);
-    mag.position.set(0, -0.08, -0.08);
-    g.add(body, barrel, scope, lens, mag);
-  } else if (weapon === "shotgun") {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.09, 0.44), darkMetal);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.54, 12), gunmetal);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.032, -0.36);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.44, 10), darkMetal);
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, -0.006, -0.32);
-    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.22, 10), wood);
-    pump.rotation.x = Math.PI / 2;
-    pump.position.set(0, -0.008, -0.32);
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.088, 0.25), wood);
-    stock.position.set(0, -0.02, 0.28);
-    g.add(body, barrel, tube, pump, stock);
-  } else if (weapon === "carbine") {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.095, 0.44), darkMetal);
-    const handguard = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.28, 10), gunmetal);
-    handguard.rotation.x = Math.PI / 2;
-    handguard.position.set(0, 0.016, -0.32);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.014, 0.3), accent);
-    stripe.position.set(0, 0.034, -0.06);
-    const suppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.25, 12), darkMetal);
-    suppressor.rotation.x = Math.PI / 2;
-    suppressor.position.set(0, 0.018, -0.57);
-    const holo = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.048, 0.08), darkMetal);
-    holo.position.set(0, 0.078, -0.04);
-    const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.032, 0.028),
-      new THREE.MeshBasicMaterial({ color: "#22d3ee", transparent: true, opacity: 0.42, side: THREE.DoubleSide }),
-    );
-    glass.position.set(0, 0.082, -0.04);
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.072), gunmetal);
-    mag.position.set(0, -0.1, -0.1);
-    mag.rotation.x = -0.16;
-    g.add(body, handguard, stripe, suppressor, holo, glass, mag);
-  } else {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.092, 0.44), darkMetal);
-    const handguard = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.038, 0.26, 8), wood);
-    handguard.rotation.x = Math.PI / 2;
-    handguard.position.set(0, 0.008, -0.3);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.36, 12), gunmetal);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.024, -0.52);
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.095, 0.26), wood);
-    stock.position.set(0, -0.025, 0.28);
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.19, 0.078), gunmetal);
-    mag.position.set(0, -0.11, -0.12);
-    mag.rotation.x = -0.28;
-    g.add(body, handguard, barrel, stock, mag);
-  }
-
-  return g;
-}
-
-let operatorCtTemplate: THREE.Group | null = null;
-let operatorTTemplate: THREE.Group | null = null;
-let fpCarbineTemplate: THREE.Group | null = null;
-let fpAk47Template: THREE.Group | null = null;
-const operatorLoader = new GLTFLoader();
-try {
-  operatorLoader.parse(
-    new Uint8Array(operatorCtGlbBytes).buffer,
-    "",
-    (gltf) => {
-      operatorCtTemplate = gltf.scene;
-    },
-    (err) => {
-      console.warn("Failed to parse operator-ct.glb:", err);
-    },
-  );
-  operatorLoader.parse(
-    new Uint8Array(operatorTGlbBytes).buffer,
-    "",
-    (gltf) => {
-      operatorTTemplate = gltf.scene;
-    },
-    (err) => {
-      console.warn("Failed to parse operator-t.glb:", err);
-    },
-  );
-  operatorLoader.parse(
-    new Uint8Array(fpCarbineGlbBytes).buffer,
-    "",
-    (gltf) => {
-      fpCarbineTemplate = gltf.scene;
-    },
-    (err) => {
-      console.warn("Failed to parse fp-carbine.glb:", err);
-    },
-  );
-  operatorLoader.parse(
-    new Uint8Array(fpAk47GlbBytes).buffer,
-    "",
-    (gltf) => {
-      fpAk47Template = gltf.scene;
-    },
-    (err) => {
-      console.warn("Failed to parse fp-ak47.glb:", err);
-    },
-  );
-} catch (err) {
-  console.warn("GLB preload skipped:", err);
-}
-
-/** Build articulated classic Counter-Strike CT (SAS/SEAL) or T (Phoenix Connexion) soldier from Blender GLB. */
+/** A soldier plus the nameplate floating above it. */
 function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  const isWarden = p.team === "wardens";
   const isAi = p.id === AI_PLAYER_ID;
-
-  // Classic CS authentic matte tactical palettes (CT navy BDU + charcoal-olive Kevlar vs T olive-khaki + slate cargo)
-  const uniformMat = new THREE.MeshStandardMaterial({
-    color: isWarden ? "#243f66" : "#6b6143",
-    roughness: 0.78,
-    metalness: 0.04,
-  });
-  const pantsMat = new THREE.MeshStandardMaterial({
-    color: isWarden ? "#1e3657" : "#524e47",
-    roughness: 0.82,
-    metalness: 0.04,
-  });
-  const vestMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#1e3b46" : isWarden ? "#2a302b" : "#3a2d22",
-    roughness: 0.68,
-    metalness: 0.1,
-  });
-  const helmetMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#234352" : "#2b393e",
-    roughness: 0.56,
-    metalness: 0.14,
-  });
-  const gearMat = new THREE.MeshStandardMaterial({ color: "#1c2026", roughness: 0.62, metalness: 0.16 });
-  const gogglesMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#22b8cf" : "#1c4b6e",
-    emissive: isAi ? "#0891b2" : "#000000",
-    emissiveIntensity: isAi ? 0.35 : 0,
-    roughness: 0.16,
-    metalness: 0.55,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#22d3ee" : isWarden ? "#3b82f6" : "#c83b22",
-    emissive: isAi ? "#06b6d4" : "#000000",
-    emissiveIntensity: isAi ? 0.45 : 0,
-    roughness: 0.58,
-    metalness: 0.08,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({ color: "#d4a37f", roughness: 0.72 });
-  const eyesMat = new THREE.MeshStandardMaterial({ color: "#171412", roughness: 0.25, metalness: 0.35 });
-  const hitMats = [uniformMat, vestMat, pantsMat];
-
-  // Soft contact shadow disc on ground
-  const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.46, 18),
-    new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.32, depthWrite: false }),
+  const soldier = new Soldier(p);
+  const label = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: makeNameplateTexture(p.name, p.team, isAi, p.hp), transparent: true, depthTest: true }),
   );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.03;
-  root.add(shadow);
-
-  let head: THREE.Object3D;
-  let leftLeg: THREE.Object3D;
-  let rightLeg: THREE.Object3D;
-  let leftKnee: THREE.Object3D | null = null;
-  let rightKnee: THREE.Object3D | null = null;
-  let hasGlb = false;
-
-  const tmpl = isWarden ? operatorCtTemplate : operatorTTemplate;
-  if (tmpl) {
-    hasGlb = true;
-    const model = tmpl.clone(true);
-    // Apply classic Counter-Strike PBR materials and shadow flags to the Blender-sculpted meshes
-    model.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        const mName = (obj.material as THREE.Material | undefined)?.name ?? "";
-        if (mName.startsWith("MatUniform")) obj.material = uniformMat;
-        else if (mName.startsWith("MatPants")) obj.material = pantsMat;
-        else if (mName.startsWith("MatVest")) obj.material = vestMat;
-        else if (mName.startsWith("MatHelmet")) obj.material = helmetMat;
-        else if (mName.startsWith("MatGear")) obj.material = gearMat;
-        else if (mName.startsWith("MatGoggles")) obj.material = gogglesMat;
-        else if (mName.startsWith("MatAccent")) obj.material = accentMat;
-        else if (mName.startsWith("MatSkin")) obj.material = skinMat;
-        else if (mName.startsWith("MatEyes")) obj.material = eyesMat;
-      }
-    });
-    body.add(model);
-    head = model.getObjectByName("HeadPivot") ?? new THREE.Group();
-    leftLeg = model.getObjectByName("LeftLegPivot") ?? new THREE.Group();
-    rightLeg = model.getObjectByName("RightLegPivot") ?? new THREE.Group();
-    leftKnee = model.getObjectByName("LeftKneePivot") ?? null;
-    rightKnee = model.getObjectByName("RightKneePivot") ?? null;
-  } else {
-    // Immediate fallback while GLTF finishes async microtask parse
-    head = new THREE.Group();
-    head.position.set(0, 1.56, 0);
-    leftLeg = new THREE.Group();
-    leftLeg.position.set(-0.12, 0.84, 0);
-    rightLeg = new THREE.Group();
-    rightLeg.position.set(0.12, 0.84, 0);
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.52, 8, 12), vestMat);
-    torso.position.y = 1.15;
-    const hMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), gearMat);
-    head.add(hMesh);
-    body.add(torso, head, leftLeg, rightLeg);
-  }
-
-  const weaponGroup = new THREE.Group();
-  weaponGroup.position.set(0.14, 1.15, -0.44);
-  const gun = buildWeaponMesh(p.weapon, false);
-  gun.scale.setScalar(0.95);
-  weaponGroup.add(gun);
-
-  const muzzle = new THREE.Mesh(
-    new THREE.SphereGeometry(0.13, 8, 8),
-    new THREE.MeshBasicMaterial({ color: "#fef08a" }),
-  );
-  muzzle.position.set(0, 0.02, -0.68);
-  muzzle.visible = false;
-  weaponGroup.add(muzzle);
-
-  const labelMat = new THREE.SpriteMaterial({
-    map: makeNameplateTexture(p.name, p.team, isAi, p.hp),
-    transparent: true,
-    depthTest: true,
-  });
-  const label = new THREE.Sprite(labelMat);
-  label.position.set(0, 2.08, 0);
+  label.position.set(0, 2.02, 0);
   label.scale.set(1.18, 0.24, 1);
-
-  body.add(weaponGroup);
-  root.add(body, label);
-
+  soldier.root.add(label);
   return {
-    root,
-    body,
-    head,
-    leftLeg,
-    rightLeg,
-    leftKnee,
-    rightKnee,
-    weaponGroup,
-    muzzle,
+    soldier,
     label,
     labelText: p.name,
     labelHp: p.hp,
     team: p.team,
-    weapon: p.weapon,
     isAi,
-    hasGlb,
-    hitMats,
     interpPos: new THREE.Vector3(p.x, p.y, p.z),
     interpYaw: p.yaw,
   };
@@ -611,8 +259,10 @@ export class SunfallRenderer {
 
   private viewmodelRoot = new THREE.Group();
   private viewmodelWeapon: WeaponId = "carbine";
-  private viewmodelHasGlb = false;
-  private viewmodelMuzzle: THREE.Mesh;
+  private viewmodelTeam = "wardens";
+  private viewmodelReady = false;
+  private viewmodelGun: THREE.Group | null = null;
+  private viewmodelMuzzle: THREE.Sprite;
   private viewmodelLight: THREE.PointLight;
   private lastObjects: DynamicMapObject[] = [];
   private recoilKick = 0;
@@ -728,16 +378,12 @@ export class SunfallRenderer {
     vmFill.position.set(-0.28, 0.36, 0.18);
     this.camera.add(vmFill);
 
-    this.viewmodelMuzzle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.085, 8, 8),
-      new THREE.MeshBasicMaterial({ color: "#fef08a", transparent: true, opacity: 0.92 }),
-    );
-    this.viewmodelMuzzle.visible = false;
+    this.viewmodelMuzzle = createMuzzleFlash(0.34);
     this.viewmodelLight = new THREE.PointLight("#fbbf24", 0, 6);
     this.viewmodelRoot.position.set(0.24, -0.22, -0.44);
     this.viewmodelRoot.add(this.viewmodelMuzzle, this.viewmodelLight);
     this.camera.add(this.viewmodelRoot);
-    this.setViewmodelWeapon("carbine");
+    this.setViewmodelWeapon("carbine", "wardens");
 
     this.applyAtmosphere("sunfall", true);
   }
@@ -923,44 +569,19 @@ export class SunfallRenderer {
     }
   }
 
-  private setViewmodelWeapon(weapon: WeaponId) {
+  private setViewmodelWeapon(weapon: WeaponId, team: string) {
     this.viewmodelWeapon = weapon;
-    for (const child of [...this.viewmodelRoot.children]) {
-      if (child !== this.viewmodelMuzzle && child !== this.viewmodelLight) {
-        this.viewmodelRoot.remove(child);
-      }
-    }
-    if (weapon === "carbine" && fpCarbineTemplate) {
-      this.viewmodelHasGlb = true;
-      const clone = fpCarbineTemplate.clone(true);
-      clone.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          const m = (o.material as THREE.MeshStandardMaterial).clone();
-          if (m.name.startsWith("FpSleeve")) m.color.set("#1e3454");
-          else if (m.name.startsWith("FpBody")) m.color.set("#232830");
-          else if (m.name.startsWith("FpSteel")) m.color.set("#3a424d");
-          else if (m.name.startsWith("FpGlove")) m.color.set("#16191f");
-          o.material = m;
-        }
-      });
-      this.viewmodelRoot.add(clone);
-    } else if (weapon === "rifle" && fpAk47Template) {
-      this.viewmodelHasGlb = true;
-      const clone = fpAk47Template.clone(true);
-      clone.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          const m = (o.material as THREE.MeshStandardMaterial).clone();
-          if (m.name.startsWith("FpSleeve")) m.color.set("#1e3454");
-          else if (m.name.startsWith("FpGlove")) m.color.set("#16191f");
-          o.material = m;
-        }
-      });
-      this.viewmodelRoot.add(clone);
-    } else {
-      this.viewmodelHasGlb = false;
-      this.viewmodelRoot.add(buildWeaponMesh(weapon, true));
-    }
-    this.viewmodelMuzzle.position.set(0, 0.03, weapon === "sniper" ? -0.9 : weapon === "deagle" ? -0.3 : -0.74);
+    this.viewmodelTeam = team;
+    this.viewmodelReady = soldierAssetsReady(team);
+    this.viewmodelGun?.removeFromParent();
+    this.viewmodelGun = buildViewmodel(weapon, team);
+    this.viewmodelGun.scale.setScalar(VIEWMODEL_SCALE);
+    this.viewmodelGun.traverse((o) => {
+      o.castShadow = false;
+      o.frustumCulled = false;
+    });
+    this.viewmodelRoot.add(this.viewmodelGun);
+    this.viewmodelMuzzle.position.copy(muzzleOffset(weapon)).multiplyScalar(VIEWMODEL_SCALE);
     this.viewmodelLight.position.copy(this.viewmodelMuzzle.position);
   }
 
@@ -1345,59 +966,39 @@ export class SunfallRenderer {
     for (const p of snap.players) {
       activeIds.add(p.id);
       let rig = this.soldiers.get(p.id);
-      const expectedTmpl = p.team === "wardens" ? operatorCtTemplate : operatorTTemplate;
-      if (!rig || rig.team !== p.team || rig.weapon !== p.weapon || (!rig.hasGlb && expectedTmpl)) {
-        if (rig) this.scene.remove(rig.root);
+      if (!rig || rig.team !== p.team || (!rig.soldier.hasModel && soldierAssetsReady(p.team))) {
+        rig?.soldier.dispose();
         rig = buildSoldierRig(p);
-        this.scene.add(rig.root);
+        this.scene.add(rig.soldier.root);
         this.soldiers.set(p.id, rig);
       }
 
+      const root = rig.soldier.root;
       const hideSelf = camMode === "first_person" && viewer && p.id === viewer.id;
       const showCorpse = !p.alive && p.deathTime < 2.2;
-      rig.root.visible = (p.alive || showCorpse) && !hideSelf;
-      if (!rig.root.visible) continue;
+      root.visible = (p.alive || showCorpse) && !hideSelf;
+      if (!root.visible) continue;
 
       // Smooth interpolation for remote players
       const targetPos = new THREE.Vector3(p.x, p.y, p.z);
       if (rig.interpPos.distanceTo(targetPos) > 6) rig.interpPos.copy(targetPos);
       else rig.interpPos.lerp(targetPos, Math.min(1, dt * 16));
-      rig.root.position.copy(rig.interpPos);
+      root.position.copy(rig.interpPos);
 
       let dyaw = p.yaw - rig.interpYaw;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
       rig.interpYaw += dyaw * Math.min(1, dt * 16);
-      rig.root.rotation.y = rig.interpYaw;
+      root.rotation.y = rig.interpYaw;
 
-      // Scale (tiny/giant live mod!) + crouch + falling death animation
-      rig.root.scale.setScalar(p.scale || 1);
-      rig.body.position.y = p.crouching ? -0.32 : 0;
-      rig.body.rotation.x = p.alive ? 0 : Math.min(Math.PI / 2, p.deathTime * 4.2);
-
-      // Hit-flash emissive pulse
-      for (const hm of rig.hitMats) {
-        hm.emissive.set(p.hitFlash > 0.1 ? "#ffffff" : "#000000");
-        hm.emissiveIntensity = p.hitFlash * 0.65;
-      }
-
-      // Articulated bent-knee Counter-Strike stride & crouch animation!
-      const speed = Math.hypot(p.vx, p.vz);
-      const stride = p.alive && speed > 0.4 ? Math.sin(nowSec * 12 + p.x) * Math.min(0.62, speed * 0.08) : 0;
-      const crouchHip = p.crouching ? -0.52 : 0;
-      const crouchKnee = p.crouching ? 0.92 : 0;
-      rig.leftLeg.rotation.x = stride + crouchHip;
-      rig.rightLeg.rotation.x = -stride + crouchHip;
-      if (rig.leftKnee) rig.leftKnee.rotation.x = crouchKnee + Math.max(0, -stride * 1.15);
-      if (rig.rightKnee) rig.rightKnee.rotation.x = crouchKnee + Math.max(0, stride * 1.15);
-
-      rig.head.scale.setScalar(snap.mods.bigHeadMode ? 2.15 : 1.0);
-      rig.muzzle.visible = p.alive && p.muzzleFlash > 0.25;
+      // Scale (tiny/giant live mod!), then stride, crouch, aim, reload, hit flash and death
+      root.scale.setScalar(p.scale || 1);
+      rig.soldier.update(p, dt, snap.mods.bigHeadMode);
 
       // Nameplates: teammates stay visible (depthTest=false), enemies respect walls & smoke; clamp scale at close range!
       const isAlly = selfPlayer ? p.team === selfPlayer.team : false;
       rig.label.visible = p.alive && (isAlly || p.spotted);
-      const camDist = rig.root.position.distanceTo(this.camera.position);
+      const camDist = root.position.distanceTo(this.camera.position);
       const labelScale = Math.min(1.05, Math.max(0.45, camDist * 0.12));
       rig.label.scale.set(labelScale, labelScale * 0.21, 1);
       const spriteMat = rig.label.material as THREE.SpriteMaterial;
@@ -1413,7 +1014,7 @@ export class SunfallRenderer {
 
     for (const [id, rig] of this.soldiers) {
       if (!activeIds.has(id)) {
-        this.scene.remove(rig.root);
+        rig.soldier.dispose();
         this.soldiers.delete(id);
       }
     }
@@ -1665,10 +1266,10 @@ export class SunfallRenderer {
         this.viewmodelRoot.visible = viewer.alive && !viewer.scoped;
         if (
           viewer.weapon !== this.viewmodelWeapon ||
-          (viewer.weapon === "carbine" && !this.viewmodelHasGlb && fpCarbineTemplate) ||
-          (viewer.weapon === "rifle" && !this.viewmodelHasGlb && fpAk47Template)
+          viewer.team !== this.viewmodelTeam ||
+          (!this.viewmodelReady && soldierAssetsReady(viewer.team))
         ) {
-          this.setViewmodelWeapon(viewer.weapon);
+          this.setViewmodelWeapon(viewer.weapon, viewer.team);
         }
         const speed = Math.hypot(viewer.vx, viewer.vz);
         const bobX = speed > 0.4 ? Math.cos(nowSec * 9.5) * 0.012 : 0;
@@ -1680,11 +1281,12 @@ export class SunfallRenderer {
 
         this.viewmodelRoot.position.set(
           0.24 + bobX - this.meleeSwing * 0.22,
-          -0.22 - bobY + reloadDip,
+          -0.225 - bobY + reloadDip,
           -0.44 + this.recoilKick - this.meleeSwing * 0.16,
         );
         this.viewmodelRoot.rotation.set(this.recoilKick * 1.4 - this.meleeSwing * 0.7, this.meleeSwing * 0.65, reloadRoll);
         this.viewmodelMuzzle.visible = viewer.muzzleFlash > 0.3 && viewer.weapon !== "laser_blade";
+        this.viewmodelMuzzle.material.rotation = nowSec * 40;
         this.viewmodelLight.intensity = viewer.muzzleFlash > 0.3 ? 3.8 : 0;
       }
     }
