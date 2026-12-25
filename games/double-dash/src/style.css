@@ -1,0 +1,48 @@
+:root { --amber: #ffb02e; --cyan: #25e0ff; --ink: #0b1220; --paper: #f5f9ff; --muted: #a9b8cc; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #05080f; color: var(--paper); font-family: "Barlow Condensed", "Arial Narrow", sans-serif; }
+#app { height: var(--host-height, 100vh); display: grid; place-items: center; overflow: hidden; }
+.broken { padding: 24px; font-size: 20px; color: var(--muted); }
+
+/* Everything in the stage scales with it, so that the page looks the same at every size. */
+.stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; font-size: calc(var(--unit) * 22); touch-action: none; user-select: none; -webkit-user-select: none; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage [hidden] { display: none !important; }
+
+.lobby { position: absolute; left: 3.2%; top: 3.5%; width: 41%; max-height: 93%; padding: .8em 1.1em; overflow: auto; background: rgb(8 14 26 / .88); border-radius: .7em; border-left: .3em solid var(--amber); }
+.lobby h1 { margin: 0; font-size: 2.8em; line-height: .95; font-weight: 800; }
+.lobby h2 { margin: 0; font-size: 1.15em; font-weight: 800; color: var(--cyan); }
+.lobby p { margin: .35em 0 0; line-height: 1.25; font-weight: 600; }
+.lead { font-size: 1em; }
+.courses { display: grid; grid-template-columns: 1fr 1fr; gap: .5em; margin: .55em 0 0; padding: 0; border: 0; }
+.courses legend { padding: 0 0 .25em; font-weight: 700; color: var(--muted); }
+.courses label { position: relative; cursor: pointer; }
+.courses input { position: absolute; opacity: 0; inset: 0; }
+.courses span { display: block; padding: .45em .7em; border-radius: .5em; border: 2px solid rgb(169 184 204 / .4); }
+.courses b { display: block; font-size: 1.15em; font-weight: 800; }
+.courses small { font-size: .85em; font-weight: 600; color: var(--muted); }
+.courses input:checked + span { border-color: var(--amber); background: rgb(255 176 46 / .16); }
+.courses input:focus-visible + span { outline: 3px solid var(--paper); outline-offset: 2px; }
+.seat { margin-top: .6em; padding: .45em .8em; border-radius: .5em; background: rgb(37 224 255 / .1); }
+.code { margin-left: .2em; font-size: 1.5em; font-weight: 800; letter-spacing: .1em; color: var(--cyan); user-select: text; -webkit-user-select: text; }
+.invite-text { user-select: text; -webkit-user-select: text; }
+.lobby .seat-status { color: var(--muted); }
+button { font: inherit; font-weight: 700; color: var(--paper); cursor: pointer; border: 0; border-radius: .45em; }
+button:focus-visible { outline: 3px solid var(--paper); outline-offset: 2px; }
+.copy { padding: .1em .6em; background: rgb(37 224 255 / .28); }
+.go, .again { background: var(--amber); color: var(--ink); font-weight: 800; }
+.go { width: 100%; margin-top: .7em; padding: .35em; font-size: 1.5em; }
+.go:hover, .again:hover { background: #ffc35c; }
+.lobby .keys { margin-top: .55em; font-size: .84em; line-height: 1.5; color: var(--muted); }
+kbd { font: inherit; font-weight: 700; padding: 0 .4em; border-radius: .3em; color: var(--paper); background: rgb(255 255 255 / .16); }
+
+.after { position: absolute; left: 0; right: 0; bottom: 4%; display: flex; justify-content: center; gap: .7em; }
+.after button { padding: .3em 1.2em; font-size: 1.4em; }
+.change { background: rgb(255 255 255 / .18); }
+/* The corner is free while the race runs. */
+.corner { position: absolute; left: 50%; top: calc(var(--unit) * 164); transform: translateX(-50%); display: flex; gap: .4em; opacity: 0; transition: opacity .15s; }
+.stage:hover .corner:hover, .corner:focus-within, .lobby:not([hidden]) ~ .corner { opacity: 1; }
+.lobby:not([hidden]) ~ .corner { left: auto; right: 1.6%; top: calc(var(--unit) * 14); transform: none; }
+.corner button { padding: .15em .7em; font-size: .85em; background: rgb(8 14 26 / .82); }
+.spoken { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tandem-turbo",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-13",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/mcp", "/health", "/assets/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RACES", "class_name": "RaceRoom" },
+      { "name": "SEATS", "class_name": "SeatBook" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RaceRoom", "SeatBook"] }],
+  "ratelimits": [
+    { "name": "NEW_RACES", "namespace_id": "2612230101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "COMMANDS", "namespace_id": "2612230102", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "observability": { "enabled": true }
+}
