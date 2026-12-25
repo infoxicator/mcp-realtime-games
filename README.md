@@ -11,6 +11,7 @@ Unlike one-way voice companions that only watch and give advice, ChatGPT both **
 | [`games/double-dash`](games/double-dash) | **Double Dash Co-op** | 2 players, 1 kart — Human steers & drifts (P1); ChatGPT rides backseat firing shells, dropping bananas, popping boosts, and swapping items (P2) over WebSocket. |
 | [`games/pictionary`](games/pictionary) | **Realtime Voice + Vision Pictionary** | Humans draw while ChatGPT watches live and guesses in voice + WebSocket; on ChatGPT's turn, it streams strokes live onto the shared canvas over WebSocket while humans guess. |
 | [`games/among-us`](games/among-us) | **Among Us–Style Social Deduction** | ChatGPT joins the lobby as an independent player with its own private POV camera (Crewmate or Impostor) while friends join via a normal web URL + bot crewmates fill empty seats. |
+| [`games/counter-strike`](games/counter-strike) | **Breachpoint (Live-Moddable Tactical FPS)** | Human + AI co-op 3D Counter-Strike on Sunfall — ChatGPT joins your squad as `AGENT-1` with live 3D POV video over WebRTC + Voice callouts, and both humans and ChatGPT can modify physics, weapons, lighting, and 3D map objects live mid-match. |
 
 ## Architecture
 
