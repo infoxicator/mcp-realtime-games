@@ -362,10 +362,14 @@ function updateHud(snap: Snapshot) {
   }
 
   if (ai) {
-    const tag = snap.aiConnected ? "LIVE VISION" : "AUTOPILOT";
-    $("hud-ai-status").textContent = `AGENT-1 [${tag}] (${ZONE_DEFS[ai.zone].shortLabel}): ${ai.aiOrder ?? "Active"}${
-      ai.speaking ? " 🎙" : ""
-    }`;
+    const tag = snap.aiVisionLive ? "LIVE VISION" : snap.aiConnected ? "APP OPEN" : "AUTOPILOT";
+    if (me && ai.team === me.team) {
+      $("hud-ai-status").textContent = `AGENT-1 [${tag}] (${ZONE_DEFS[ai.zone].shortLabel}): ${ai.aiOrder ?? "Active"}${
+        ai.speaking ? " 🎙" : ""
+      }`;
+    } else {
+      $("hud-ai-status").textContent = `OPPONENT AI: AGENT-1 [${tag}]`;
+    }
   }
 
   // Kill feed

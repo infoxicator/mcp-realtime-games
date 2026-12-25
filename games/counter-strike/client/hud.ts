@@ -244,7 +244,7 @@ export function drawAiPovOverlay(
     const zones = [...new Set(spottedEnemies.map((e) => ZONE_DEFS[e.zone].shortLabel))].join(", ");
     lines.push({ text: `SPOTTED: ${spottedEnemies.length} enemy in ${zones}`, color: "#fb923c" });
   } else {
-    lines.push({ text: "SPOTTED: Clear LOS", color: "#94a3b8" });
+    lines.push({ text: "No confirmed contacts", color: "#94a3b8" });
   }
   if (snap.bomb) {
     lines.push({

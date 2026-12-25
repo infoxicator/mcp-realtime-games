@@ -452,18 +452,67 @@ export function rayBoxDistance(origin: Vec3, dir: Vec3, b: Box3D, maxDist: numbe
   return tmin >= 0 && tmin <= maxDist ? tmin : null;
 }
 
-export function raycastMap(origin: Vec3, dir: Vec3, maxDist: number, extraBoxes: Box3D[] = []): number {
+export interface RayHit {
+  dist: number;
+  point: Vec3;
+  normal: Vec3;
+  box: Box3D | null;
+}
+
+/** Cast a ray against static + dynamic map geometry and ground plane, returning hit point, normal & box! */
+export function raycastMapHit(origin: Vec3, dir: Vec3, maxDist: number, extraBoxes: Box3D[] = []): RayHit {
   let closest = maxDist;
+  let hitBox: Box3D | null = null;
+  let normal: Vec3 = { x: 0, y: 1, z: 0 };
+
   if (dir.y < -1e-6 && origin.y > 0) {
     const tGround = -origin.y / dir.y;
-    if (tGround > 0 && tGround < closest) closest = tGround;
+    if (tGround > 0 && tGround < closest) {
+      closest = tGround;
+      hitBox = null;
+      normal = { x: 0, y: 1, z: 0 };
+    }
   }
+
   const all = extraBoxes.length ? [...MAP_BOXES, ...extraBoxes] : MAP_BOXES;
   for (const b of all) {
     const t = rayBoxDistance(origin, dir, b, closest);
-    if (t !== null && t < closest) closest = t;
+    if (t !== null && t < closest) {
+      closest = t;
+      hitBox = b;
+      const hx = origin.x + dir.x * t;
+      const hy = origin.y + dir.y * t;
+      const hz = origin.z + dir.z * t;
+      const dMinX = Math.abs(hx - b.minX);
+      const dMaxX = Math.abs(hx - b.maxX);
+      const dMinY = Math.abs(hy - b.minY);
+      const dMaxY = Math.abs(hy - b.maxY);
+      const dMinZ = Math.abs(hz - b.minZ);
+      const dMaxZ = Math.abs(hz - b.maxZ);
+      const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
+      if (minD === dMinX) normal = { x: -1, y: 0, z: 0 };
+      else if (minD === dMaxX) normal = { x: 1, y: 0, z: 0 };
+      else if (minD === dMinY) normal = { x: 0, y: -1, z: 0 };
+      else if (minD === dMaxY) normal = { x: 0, y: 1, z: 0 };
+      else if (minD === dMinZ) normal = { x: 0, y: 0, z: -1 };
+      else normal = { x: 0, y: 0, z: 1 };
+    }
   }
-  return closest;
+
+  return {
+    dist: closest,
+    point: {
+      x: origin.x + dir.x * closest,
+      y: origin.y + dir.y * closest,
+      z: origin.z + dir.z * closest,
+    },
+    normal,
+    box: hitBox,
+  };
+}
+
+export function raycastMap(origin: Vec3, dir: Vec3, maxDist: number, extraBoxes: Box3D[] = []): number {
+  return raycastMapHit(origin, dir, maxDist, extraBoxes).dist;
 }
 
 /** Check whether segment from->to passes through an active volumetric smoke cloud! */

@@ -43,6 +43,31 @@ test("multiplayer room syncs composable live mods, undo, and never restarts matc
 
     await tool(baseURL!, "undo_last_mod", {}, session);
     await expect(p1.locator("#mod-toast")).toContainText("Undid:");
+
+    // 4. MERGE GATE 2: Opposing Raider player cannot see AGENT-1's tactical orders, private pings, or tactical traces!
+    const ctxEnemy = await browser.newContext();
+    try {
+      const enemy = await ctxEnemy.newPage();
+      await enemy.goto(`${baseURL}/room/${room}`);
+      await enemy.locator("#player-name").fill("Rival");
+      await enemy.locator("#player-team").selectOption("raiders");
+      await enemy.locator("#toggle-ai-log").check();
+      await enemy.locator("#play-btn").click();
+      await enemy.locator("#hud").waitFor({ state: "visible" });
+
+      await tool(baseURL!, "hold_angle", { zone: "B_SITE", watch_zone: "TUNNELS" }, session);
+      await tool(baseURL!, "ping_callout", { zone: "B_SITE", label: "Secret B ambush!" }, session);
+
+      // Ally sees the tactical ping & order; enemy sees neither!
+      await expect(p1.locator("#radio-feed")).toContainText("Secret B ambush!");
+      await expect(enemy.locator("#hud-ai-status")).toContainText("OPPONENT AI");
+      await expect(enemy.locator("#hud-ai-status")).not.toContainText("B SITE");
+      await expect(enemy.locator("#radio-feed")).not.toContainText("Secret B ambush!");
+      await expect(enemy.locator("#ai-trace-list")).not.toContainText("Secret B ambush!");
+      await expect(enemy.locator("#ai-trace-list")).not.toContainText("hold_angle");
+    } finally {
+      await ctxEnemy.close();
+    }
   } finally {
     await ctx1.close();
     await ctx2.close();

@@ -1,7 +1,20 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import operatorGlbBytes from "../assets/operator.glb";
-import { BOMB_SITES, CROUCH_EYE_HEIGHT, EYE_HEIGHT, MAP_BOXES, MAP_RAMPS, MAP_SIZE, type RampSurface } from "../shared/map";
+import fpAk47GlbBytes from "../assets/fp-ak47.glb";
+import fpCarbineGlbBytes from "../assets/fp-carbine.glb";
+import operatorCtGlbBytes from "../assets/operator-ct.glb";
+import operatorTGlbBytes from "../assets/operator-t.glb";
+import {
+  BOMB_SITES,
+  CROUCH_EYE_HEIGHT,
+  EYE_HEIGHT,
+  MAP_BOXES,
+  MAP_RAMPS,
+  MAP_SIZE,
+  dynamicObjectBoxes,
+  raycastMapHit,
+  type RampSurface,
+} from "../shared/map";
 import {
   AI_PLAYER_ID,
   type AtmosphereId,
@@ -21,6 +34,8 @@ interface SoldierRig {
   head: THREE.Object3D;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
+  leftKnee: THREE.Object3D | null;
+  rightKnee: THREE.Object3D | null;
   weaponGroup: THREE.Group;
   muzzle: THREE.Mesh;
   label: THREE.Sprite;
@@ -312,52 +327,102 @@ function buildWeaponMesh(weapon: WeaponId, withHands = true): THREE.Group {
   return g;
 }
 
-let operatorTemplate: THREE.Group | null = null;
+let operatorCtTemplate: THREE.Group | null = null;
+let operatorTTemplate: THREE.Group | null = null;
+let fpCarbineTemplate: THREE.Group | null = null;
+let fpAk47Template: THREE.Group | null = null;
 const operatorLoader = new GLTFLoader();
 try {
-  const buf = new Uint8Array(operatorGlbBytes).buffer;
   operatorLoader.parse(
-    buf,
+    new Uint8Array(operatorCtGlbBytes).buffer,
     "",
     (gltf) => {
-      operatorTemplate = gltf.scene;
+      operatorCtTemplate = gltf.scene;
     },
     (err) => {
-      console.warn("Failed to parse operator.glb:", err);
+      console.warn("Failed to parse operator-ct.glb:", err);
+    },
+  );
+  operatorLoader.parse(
+    new Uint8Array(operatorTGlbBytes).buffer,
+    "",
+    (gltf) => {
+      operatorTTemplate = gltf.scene;
+    },
+    (err) => {
+      console.warn("Failed to parse operator-t.glb:", err);
+    },
+  );
+  operatorLoader.parse(
+    new Uint8Array(fpCarbineGlbBytes).buffer,
+    "",
+    (gltf) => {
+      fpCarbineTemplate = gltf.scene;
+    },
+    (err) => {
+      console.warn("Failed to parse fp-carbine.glb:", err);
+    },
+  );
+  operatorLoader.parse(
+    new Uint8Array(fpAk47GlbBytes).buffer,
+    "",
+    (gltf) => {
+      fpAk47Template = gltf.scene;
+    },
+    (err) => {
+      console.warn("Failed to parse fp-ak47.glb:", err);
     },
   );
 } catch (err) {
-  console.warn("Operator GLB preload skipped:", err);
+  console.warn("GLB preload skipped:", err);
 }
 
-/** Build articulated tactical soldier from Blender-sculpted `operator.glb` (with clean procedural fallback if still parsing). */
+/** Build articulated classic Counter-Strike CT (SAS/SEAL) or T (Phoenix Connexion) soldier from Blender GLB. */
 function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
   const isWarden = p.team === "wardens";
   const isAi = p.id === AI_PLAYER_ID;
 
+  // Classic CS authentic matte tactical palettes (CT navy BDU + charcoal-olive Kevlar vs T olive-khaki + slate cargo)
   const uniformMat = new THREE.MeshStandardMaterial({
-    color: isWarden ? "#264973" : "#735a40",
-    roughness: 0.74,
-    metalness: 0.06,
+    color: isWarden ? "#243f66" : "#6b6143",
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: isWarden ? "#1e3657" : "#524e47",
+    roughness: 0.82,
+    metalness: 0.04,
   });
   const vestMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#115066" : isWarden ? "#1c2d52" : "#8f371a",
+    color: isAi ? "#1e3b46" : isWarden ? "#2a302b" : "#3a2d22",
+    roughness: 0.68,
+    metalness: 0.1,
+  });
+  const helmetMat = new THREE.MeshStandardMaterial({
+    color: isAi ? "#234352" : "#2b393e",
     roughness: 0.56,
-    metalness: 0.16,
+    metalness: 0.14,
   });
-  const gearMat = new THREE.MeshStandardMaterial({ color: "#252e3a", roughness: 0.52, metalness: 0.24 });
-  const accentColor = isAi ? "#22d3ee" : isWarden ? "#38bdf8" : "#fb923c";
+  const gearMat = new THREE.MeshStandardMaterial({ color: "#1c2026", roughness: 0.62, metalness: 0.16 });
+  const gogglesMat = new THREE.MeshStandardMaterial({
+    color: isAi ? "#22b8cf" : "#1c4b6e",
+    emissive: isAi ? "#0891b2" : "#000000",
+    emissiveIntensity: isAi ? 0.35 : 0,
+    roughness: 0.16,
+    metalness: 0.55,
+  });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    emissive: accentColor,
-    emissiveIntensity: isAi ? 1.0 : 0.48,
-    roughness: 0.22,
-    metalness: 0.25,
+    color: isAi ? "#22d3ee" : isWarden ? "#3b82f6" : "#c83b22",
+    emissive: isAi ? "#06b6d4" : "#000000",
+    emissiveIntensity: isAi ? 0.45 : 0,
+    roughness: 0.58,
+    metalness: 0.08,
   });
-  const skinMat = new THREE.MeshStandardMaterial({ color: "#d8a986", roughness: 0.72 });
-  const hitMats = [uniformMat, vestMat];
+  const skinMat = new THREE.MeshStandardMaterial({ color: "#d4a37f", roughness: 0.72 });
+  const eyesMat = new THREE.MeshStandardMaterial({ color: "#171412", roughness: 0.25, metalness: 0.35 });
+  const hitMats = [uniformMat, vestMat, pantsMat];
 
   // Soft contact shadow disc on ground
   const shadow = new THREE.Mesh(
@@ -371,28 +436,37 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   let head: THREE.Object3D;
   let leftLeg: THREE.Object3D;
   let rightLeg: THREE.Object3D;
+  let leftKnee: THREE.Object3D | null = null;
+  let rightKnee: THREE.Object3D | null = null;
   let hasGlb = false;
 
-  if (operatorTemplate) {
+  const tmpl = isWarden ? operatorCtTemplate : operatorTTemplate;
+  if (tmpl) {
     hasGlb = true;
-    const model = operatorTemplate.clone(true);
-    // Apply per-team / AI PBR materials and shadow flags to the Blender-sculpted meshes
+    const model = tmpl.clone(true);
+    // Apply classic Counter-Strike PBR materials and shadow flags to the Blender-sculpted meshes
     model.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = true;
         obj.receiveShadow = true;
         const mName = (obj.material as THREE.Material | undefined)?.name ?? "";
         if (mName.startsWith("MatUniform")) obj.material = uniformMat;
+        else if (mName.startsWith("MatPants")) obj.material = pantsMat;
         else if (mName.startsWith("MatVest")) obj.material = vestMat;
+        else if (mName.startsWith("MatHelmet")) obj.material = helmetMat;
         else if (mName.startsWith("MatGear")) obj.material = gearMat;
+        else if (mName.startsWith("MatGoggles")) obj.material = gogglesMat;
         else if (mName.startsWith("MatAccent")) obj.material = accentMat;
         else if (mName.startsWith("MatSkin")) obj.material = skinMat;
+        else if (mName.startsWith("MatEyes")) obj.material = eyesMat;
       }
     });
     body.add(model);
     head = model.getObjectByName("HeadPivot") ?? new THREE.Group();
     leftLeg = model.getObjectByName("LeftLegPivot") ?? new THREE.Group();
     rightLeg = model.getObjectByName("RightLegPivot") ?? new THREE.Group();
+    leftKnee = model.getObjectByName("LeftKneePivot") ?? null;
+    rightKnee = model.getObjectByName("RightKneePivot") ?? null;
   } else {
     // Immediate fallback while GLTF finishes async microtask parse
     head = new THREE.Group();
@@ -440,6 +514,8 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
     head,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
     weaponGroup,
     muzzle,
     label,
@@ -535,8 +611,10 @@ export class SunfallRenderer {
 
   private viewmodelRoot = new THREE.Group();
   private viewmodelWeapon: WeaponId = "carbine";
+  private viewmodelHasGlb = false;
   private viewmodelMuzzle: THREE.Mesh;
   private viewmodelLight: THREE.PointLight;
+  private lastObjects: DynamicMapObject[] = [];
   private recoilKick = 0;
   private meleeSwing = 0;
 
@@ -852,8 +930,37 @@ export class SunfallRenderer {
         this.viewmodelRoot.remove(child);
       }
     }
-    this.viewmodelRoot.add(buildWeaponMesh(weapon, true));
-    this.viewmodelMuzzle.position.set(0, 0.03, weapon === "sniper" ? -0.9 : weapon === "deagle" ? -0.3 : -0.68);
+    if (weapon === "carbine" && fpCarbineTemplate) {
+      this.viewmodelHasGlb = true;
+      const clone = fpCarbineTemplate.clone(true);
+      clone.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          const m = (o.material as THREE.MeshStandardMaterial).clone();
+          if (m.name.startsWith("FpSleeve")) m.color.set("#1e3454");
+          else if (m.name.startsWith("FpBody")) m.color.set("#232830");
+          else if (m.name.startsWith("FpSteel")) m.color.set("#3a424d");
+          else if (m.name.startsWith("FpGlove")) m.color.set("#16191f");
+          o.material = m;
+        }
+      });
+      this.viewmodelRoot.add(clone);
+    } else if (weapon === "rifle" && fpAk47Template) {
+      this.viewmodelHasGlb = true;
+      const clone = fpAk47Template.clone(true);
+      clone.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          const m = (o.material as THREE.MeshStandardMaterial).clone();
+          if (m.name.startsWith("FpSleeve")) m.color.set("#1e3454");
+          else if (m.name.startsWith("FpGlove")) m.color.set("#16191f");
+          o.material = m;
+        }
+      });
+      this.viewmodelRoot.add(clone);
+    } else {
+      this.viewmodelHasGlb = false;
+      this.viewmodelRoot.add(buildWeaponMesh(weapon, true));
+    }
+    this.viewmodelMuzzle.position.set(0, 0.03, weapon === "sniper" ? -0.9 : weapon === "deagle" ? -0.3 : -0.74);
     this.viewmodelLight.position.copy(this.viewmodelMuzzle.position);
   }
 
@@ -905,20 +1012,20 @@ export class SunfallRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Compute exact 3D world point under the player's crosshair for crosshair-relative live modding! */
+  /** Compute exact 3D world hit point under the player's crosshair against REAL map boxes & roofs! */
   getCrosshairAimPoint(): Vec3 | null {
-    const origin = this.camera.position.clone();
+    const origin = this.camera.position;
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-    let bestT = 26;
-    if (dir.y < -0.02 && origin.y > 0) {
-      const tg = -origin.y / dir.y;
-      if (tg > 1.5 && tg < bestT) bestT = tg;
-    }
-    const p = origin.addScaledVector(dir, bestT);
+    const hit = raycastMapHit(
+      { x: origin.x, y: origin.y, z: origin.z },
+      { x: dir.x, y: dir.y, z: dir.z },
+      32,
+      dynamicObjectBoxes(this.lastObjects),
+    );
     return {
-      x: Number(Math.max(-33, Math.min(33, p.x)).toFixed(2)),
-      y: Number(Math.max(0, Math.min(8, p.y)).toFixed(2)),
-      z: Number(Math.max(-33, Math.min(33, p.z)).toFixed(2)),
+      x: Number(Math.max(-33, Math.min(33, hit.point.x)).toFixed(2)),
+      y: Number(Math.max(0, Math.min(10, hit.point.y)).toFixed(2)),
+      z: Number(Math.max(-33, Math.min(33, hit.point.z)).toFixed(2)),
     };
   }
 
@@ -1219,6 +1326,8 @@ export class SunfallRenderer {
       return;
     }
 
+    this.lastObjects = snap.objects;
+
     if (snap.mods.atmosphere !== this.currentAtmosphere) {
       this.applyAtmosphere(snap.mods.atmosphere);
     }
@@ -1236,7 +1345,8 @@ export class SunfallRenderer {
     for (const p of snap.players) {
       activeIds.add(p.id);
       let rig = this.soldiers.get(p.id);
-      if (!rig || rig.team !== p.team || rig.weapon !== p.weapon || (!rig.hasGlb && operatorTemplate)) {
+      const expectedTmpl = p.team === "wardens" ? operatorCtTemplate : operatorTTemplate;
+      if (!rig || rig.team !== p.team || rig.weapon !== p.weapon || (!rig.hasGlb && expectedTmpl)) {
         if (rig) this.scene.remove(rig.root);
         rig = buildSoldierRig(p);
         this.scene.add(rig.root);
@@ -1271,18 +1381,25 @@ export class SunfallRenderer {
         hm.emissiveIntensity = p.hitFlash * 0.65;
       }
 
-      // Stride animation
+      // Articulated bent-knee Counter-Strike stride & crouch animation!
       const speed = Math.hypot(p.vx, p.vz);
-      const stride = p.alive && speed > 0.4 ? Math.sin(nowSec * 12 + p.x) * Math.min(0.65, speed * 0.08) : 0;
-      rig.leftLeg.rotation.x = stride;
-      rig.rightLeg.rotation.x = -stride;
+      const stride = p.alive && speed > 0.4 ? Math.sin(nowSec * 12 + p.x) * Math.min(0.62, speed * 0.08) : 0;
+      const crouchHip = p.crouching ? -0.52 : 0;
+      const crouchKnee = p.crouching ? 0.92 : 0;
+      rig.leftLeg.rotation.x = stride + crouchHip;
+      rig.rightLeg.rotation.x = -stride + crouchHip;
+      if (rig.leftKnee) rig.leftKnee.rotation.x = crouchKnee + Math.max(0, -stride * 1.15);
+      if (rig.rightKnee) rig.rightKnee.rotation.x = crouchKnee + Math.max(0, stride * 1.15);
 
       rig.head.scale.setScalar(snap.mods.bigHeadMode ? 2.15 : 1.0);
       rig.muzzle.visible = p.alive && p.muzzleFlash > 0.25;
 
-      // Nameplates: teammates stay visible (depthTest=false), enemies respect walls & smoke!
+      // Nameplates: teammates stay visible (depthTest=false), enemies respect walls & smoke; clamp scale at close range!
       const isAlly = selfPlayer ? p.team === selfPlayer.team : false;
       rig.label.visible = p.alive && (isAlly || p.spotted);
+      const camDist = rig.root.position.distanceTo(this.camera.position);
+      const labelScale = Math.min(1.05, Math.max(0.45, camDist * 0.12));
+      rig.label.scale.set(labelScale, labelScale * 0.21, 1);
       const spriteMat = rig.label.material as THREE.SpriteMaterial;
       spriteMat.depthTest = !isAlly;
       if (rig.labelHp !== p.hp || rig.labelText !== p.name) {
@@ -1546,7 +1663,13 @@ export class SunfallRenderer {
         }
 
         this.viewmodelRoot.visible = viewer.alive && !viewer.scoped;
-        if (viewer.weapon !== this.viewmodelWeapon) this.setViewmodelWeapon(viewer.weapon);
+        if (
+          viewer.weapon !== this.viewmodelWeapon ||
+          (viewer.weapon === "carbine" && !this.viewmodelHasGlb && fpCarbineTemplate) ||
+          (viewer.weapon === "rifle" && !this.viewmodelHasGlb && fpAk47Template)
+        ) {
+          this.setViewmodelWeapon(viewer.weapon);
+        }
         const speed = Math.hypot(viewer.vx, viewer.vz);
         const bobX = speed > 0.4 ? Math.cos(nowSec * 9.5) * 0.012 : 0;
         const bobY = speed > 0.4 ? Math.abs(Math.sin(nowSec * 9.5)) * 0.014 : 0;

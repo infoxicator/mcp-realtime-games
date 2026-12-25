@@ -11,6 +11,7 @@ import {
   findPath,
   hasLineOfSight,
   raycastMap,
+  raycastMapHit,
   resolveMovement,
   zoneAt,
   zoneCenter,
@@ -140,6 +141,7 @@ interface HistorySnapshot {
   mods: GameMods;
   objects: DynamicMapObject[];
   overrides: [string, PlayerModOverride][];
+  weapons: [string, WeaponId][];
 }
 
 const emptyInput = (): PlayerInput => ({
@@ -211,6 +213,7 @@ export class BreachpointGame {
   scores: Record<Team, number> = { wardens: 0, raiders: 0 };
   winner: Team | null = null;
   aiConnected = false;
+  aiVisionLive = false;
   cameraMode: CameraMode = "first_person";
   mods: GameMods = { ...DEFAULT_MODS };
 
@@ -439,9 +442,14 @@ export class BreachpointGame {
 
   setAiConnected(connected: boolean) {
     this.aiConnected = connected;
+    if (!connected) this.aiVisionLive = false;
     const ai = this.ensureAiPlayer();
     ai.connected = connected;
     ai.name = connected ? AI_CALLSIGN : "AGENT-1 [AUTOPILOT]";
+  }
+
+  setAiVisionLive(live: boolean) {
+    this.aiVisionLive = live && this.aiConnected;
   }
 
   setSpeaking(playerId: string, on: boolean) {
@@ -701,6 +709,7 @@ export class BreachpointGame {
       mods: { ...this.mods },
       objects: this.objects.map((o) => ({ ...o })),
       overrides: [...this.playerOverrides.entries()].map(([k, v]) => [k, { ...v }]),
+      weapons: [...this.players.values()].map((p) => [p.id, p.weapon]),
     });
     if (this.history.length > 15) this.history.shift();
   }
@@ -716,6 +725,15 @@ export class BreachpointGame {
     this.mods = { ...prev.mods };
     this.objects = prev.objects.map((o) => ({ ...o }));
     this.playerOverrides = new Map(prev.overrides.map(([k, v]) => [k, { ...v }]));
+    for (const [pid, w] of prev.weapons) {
+      const p = this.players.get(pid);
+      if (p) {
+        p.weapon = w;
+        if (p.ammoByWeapon[w] === undefined) p.ammoByWeapon[w] = WEAPON_SPECS[w].magSize;
+        p.reloading = 0;
+        p.scoped = false;
+      }
+    }
     this.syncBots();
     const note = `Undid: ${prev.entry.summary}`;
     this.announceMod(by, note);
@@ -803,11 +821,10 @@ export class BreachpointGame {
     recordHistory = true,
   ): DynamicMapObject {
     const dims = defaultObjectDims(spec.kind);
-    const w = Math.max(0.6, Math.min(14, spec.w ?? dims.w));
-    const h = Math.max(0.2, Math.min(8, spec.h ?? dims.h));
-    const d = Math.max(0.6, Math.min(14, spec.d ?? dims.d));
+    let w = Math.max(0.6, Math.min(14, spec.w ?? dims.w));
+    let h = Math.max(0.2, Math.min(8, spec.h ?? dims.h));
+    let d = Math.max(0.6, Math.min(14, spec.d ?? dims.d));
 
-    // Resolve reference player (either explicitly named or the caller)
     const refPlayer = spec.nearPlayer
       ? [...this.players.values()].find((p) => p.name.toLowerCase().includes(spec.nearPlayer!.toLowerCase())) ?? actor
       : actor;
@@ -817,23 +834,53 @@ export class BreachpointGame {
     let fz: number;
     let rotY = spec.rotY ?? 0;
 
+    const isRamp = spec.kind === "ramp" || spec.kind === "stairs";
+
     if (typeof spec.x === "number" && typeof spec.z === "number") {
       fx = spec.x;
       fz = spec.z;
     } else if (spec.atCrosshair && refPlayer) {
-      const look = lookDir(refPlayer.yaw, 0);
-      if (refPlayer.aimPoint) {
-        fx = refPlayer.aimPoint.x;
-        fz = refPlayer.aimPoint.z;
-        if (spec.kind === "platform") fy = Math.max(refPlayer.aimPoint.y, 2.2);
+      // Server-authoritative raycast against REAL map walls, balconies & roofs (identical for Console and MCP!)
+      const eyeY = refPlayer.y + EYE_HEIGHT * this.effectiveScale(refPlayer);
+      const origin: Vec3 = { x: refPlayer.x, y: eyeY, z: refPlayer.z };
+      const dir = lookDir(refPlayer.yaw, refPlayer.pitch);
+      const extraBoxes = dynamicObjectBoxes(this.objects);
+      const hit = raycastMapHit(origin, dir, 32, extraBoxes);
+
+      if (isRamp && hit.box && hit.box.maxY > fy + 0.8) {
+        // Anchor ramp HIGH END flush to the accessible rooftop edge so players walk straight onto the roof!
+        h = spec.h ?? Math.max(2.4, Math.min(7.5, hit.box.maxY - fy));
+        d = spec.d ?? Math.max(5.5, Math.min(11.5, h * 1.55));
+        let nx = hit.normal.x;
+        let nz = hit.normal.z;
+        if (Math.hypot(nx, nz) < 0.1) {
+          // Aimed at top face of roof: extend ramp back toward the player
+          const vx = refPlayer.x - hit.point.x;
+          const vz = refPlayer.z - hit.point.z;
+          const vl = Math.hypot(vx, vz) || 1;
+          nx = vx / vl;
+          nz = vz / vl;
+        }
+        // High end sits flush into the roof edge (0.05m overlap) so there is zero gap visually or physically
+        const highX = hit.point.x - nx * 0.05;
+        const highZ = hit.point.z - nz * 0.05;
+        fx = highX + nx * (d / 2);
+        fz = highZ + nz * (d / 2);
+        // Ramp local +Z rises from y to y+h; rotY maps local +Z to (-nx, -nz) (into the roof edge!)
+        if (spec.rotY === undefined) rotY = Math.atan2(-nx, -nz);
       } else {
-        const ahead = spec.kind === "ramp" || spec.kind === "stairs" ? 4.8 : 4.0;
-        fx = refPlayer.x + look.x * ahead;
-        fz = refPlayer.z + look.z * ahead;
-      }
-      // Orient ramps/stairs so the high end rises AWAY from the player!
-      if (spec.rotY === undefined) {
-        rotY = refPlayer.yaw + Math.PI;
+        const usePt = hit.dist < 31.5 ? hit.point : refPlayer.aimPoint;
+        if (usePt) {
+          fx = usePt.x + hit.normal.x * (isRamp ? d * 0.5 : 0.4);
+          fz = usePt.z + hit.normal.z * (isRamp ? d * 0.5 : 0.4);
+          if (spec.kind === "platform") fy = Math.max(usePt.y, 2.2);
+        } else {
+          const look = lookDir(refPlayer.yaw, 0);
+          const ahead = isRamp ? d * 0.5 + 1.4 : 4.0;
+          fx = refPlayer.x + look.x * ahead;
+          fz = refPlayer.z + look.z * ahead;
+        }
+        if (spec.rotY === undefined) rotY = refPlayer.yaw + Math.PI;
       }
     } else if (spec.zone) {
       const pos = zoneCenter(spec.zone);
@@ -937,6 +984,61 @@ export class BreachpointGame {
     return { ok: true, note: notes.join(" · ") };
   }
 
+  /** Predict actual grenade detonation spot accounting for walls, roofs, and bounces! */
+  private canThrowGrenadeCleanly(
+    p: InternalPlayer,
+    target: { x: number; z: number },
+    overrideType: GrenadeType | undefined,
+    extraBoxes: Box3D[],
+    extraRamps: RampSurface[],
+  ): boolean {
+    const dist = Math.hypot(target.x - p.x, target.z - p.z);
+    if (dist > MAX_GRENADE_THROW_RANGE) return false;
+    if (dist < 4.5) return true;
+
+    const kind = overrideType ?? this.mods.grenadeType;
+    const spec = GRENADE_SPECS[kind];
+    const dx = target.x - p.x;
+    const dz = target.z - p.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const g = BASE_GRAVITY * this.mods.gravity * 0.8;
+    const flightT = Math.min(spec.fuseTime * 0.9, Math.max(0.55, dist / 14));
+    const horizSpeed = Math.min(spec.throwSpeed * 1.15, dist / flightT);
+    let vx = (dx / len) * horizSpeed;
+    let vy = Math.max(3.2, Math.min(11.5, 0.5 * g * flightT - 0.8 / flightT));
+    let vz = (dz / len) * horizSpeed;
+    let x = p.x + (dx / len) * 0.65;
+    let y = p.y + EYE_HEIGHT * this.effectiveScale(p) - 0.12;
+    let z = p.z + (dz / len) * 0.65;
+    let fuse = Math.min(spec.fuseTime, Math.max(0.7, flightT + 0.15));
+
+    const dt = 0.05;
+    while (fuse > 0) {
+      vy -= g * dt;
+      const nx = x + vx * dt;
+      const ny = y + vy * dt;
+      const nz = z + vz * dt;
+      const res = resolveMovement(nx, ny, nz, 0.22, 0.22, extraBoxes, extraRamps);
+      if (res.hitWall) {
+        vx *= -0.45;
+        vz *= -0.45;
+      }
+      x = res.x;
+      z = res.z;
+      if (ny <= res.floorY + 0.12) {
+        y = res.floorY + 0.12;
+        vy = Math.abs(vy) > 1.8 ? Math.abs(vy) * 0.42 : 0;
+        vx *= 0.72;
+        vz *= 0.72;
+      } else {
+        y = ny;
+      }
+      fuse -= dt;
+    }
+
+    return Math.hypot(x - target.x, z - target.z) <= 3.8;
+  }
+
   /** Execute an MCP tool order for ChatGPT (AGENT-1). */
   executeAiCommand(cmd: AiCommand): AiOutcome {
     const ai = this.ensureAiPlayer();
@@ -991,15 +1093,15 @@ export class BreachpointGame {
               ? zoneCenter(cmd.zone)
               : undefined;
         if (target) {
-          const dist = Math.hypot(target.x - ai.x, target.z - ai.z);
-          if (dist > MAX_GRENADE_THROW_RANGE) {
-            // Move into throwing range first so the grenade actually lands on target!
+          const extraBoxes = dynamicObjectBoxes(this.objects);
+          const extraRamps = dynamicObjectRamps(this.objects);
+          if (!this.canThrowGrenadeCleanly(ai, target, cmd.kind, extraBoxes, extraRamps)) {
             ai.pendingThrow = { x: target.x, z: target.z, zone: cmd.zone, kind: cmd.kind };
             ai.path = findPath(ai.x, ai.z, target.x, target.z);
             ai.aiOrder = `Closing to ${cmd.kind ?? this.mods.grenadeType} ${cmd.zone ? ZONE_DEFS[cmd.zone].shortLabel : "target"}`;
             return {
               status: "ok",
-              note: `Target is ${Math.round(dist)}m away (beyond ${Math.round(MAX_GRENADE_THROW_RANGE)}m throw range) — moving closer now and will throw ${cmd.kind ?? this.mods.grenadeType} automatically on arrival.`,
+              note: `Moving into clear throwing angle for ${cmd.zone ? ZONE_DEFS[cmd.zone].label : "target"} — will throw ${cmd.kind ?? this.mods.grenadeType} as soon as trajectory is clear.`,
             };
           }
         }
@@ -1836,10 +1938,10 @@ export class BreachpointGame {
     const isAi = p.kind === "ai";
     const skill = isAi ? { spread: 0.048, fireProb: 0.84 } : SKILL_PROFILE[this.mods.botSkill];
 
-    // Execute pending grenade throw once in range!
-    if (isAi && p.pendingThrow) {
-      const dist = Math.hypot(p.pendingThrow.x - p.x, p.pendingThrow.z - p.z);
-      if (dist <= MAX_GRENADE_THROW_RANGE - 1.5 && p.grenadeCd <= 0) {
+    // Execute pending grenade throw ONLY once trajectory lands cleanly near target!
+    if (isAi && p.pendingThrow && p.grenadeCd <= 0) {
+      const extraRamps = dynamicObjectRamps(this.objects);
+      if (this.canThrowGrenadeCleanly(p, p.pendingThrow, p.pendingThrow.kind, extraBoxes, extraRamps)) {
         const thrown = this.throwGrenade(p.id, p.pendingThrow.kind, { x: p.pendingThrow.x, z: p.pendingThrow.z });
         if (thrown) {
           p.aiOrder = `Threw ${p.pendingThrow.kind ?? this.mods.grenadeType} onto ${
@@ -2052,7 +2154,7 @@ export class BreachpointGame {
         kills: p.kills,
         deaths: p.deaths,
         assists: p.assists,
-        zone: zoneAt(p.x, p.z),
+        zone: isAlly || spotted ? zoneAt(p.x, p.z) : "MID",
         speaking: p.speaking,
         flashed: Number(p.flashed.toFixed(2)),
         muzzleFlash: Number(p.muzzleFlash.toFixed(2)),
@@ -2061,7 +2163,7 @@ export class BreachpointGame {
         crouching: p.crouching,
         scoped: p.scoped,
         spotted,
-        aiOrder: p.aiOrder,
+        aiOrder: isAlly ? p.aiOrder : undefined,
       };
     });
 
@@ -2090,6 +2192,7 @@ export class BreachpointGame {
       winner: this.winner,
       youId: forPlayerId,
       aiConnected: this.aiConnected,
+      aiVisionLive: this.aiVisionLive,
       cameraMode: this.cameraMode,
       damageFromYaw: viewer?.lastDamageFromYaw ?? null,
       damageFlash: viewer ? Number(viewer.damageFlash.toFixed(2)) : 0,

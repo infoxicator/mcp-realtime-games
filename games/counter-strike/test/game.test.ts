@@ -27,9 +27,15 @@ describe("Breachpoint v2 simulation, zero-cheat vision, composable mods & AI co-
     expect(res.ok).toBe(true);
 
     const snap = game.snapshot(h1.id);
-    expect(snap.objects.some((o) => o.kind === "ramp" && o.x === 2 && o.z === -18)).toBe(true);
+    expect(snap.objects.some((o) => o.kind === "ramp")).toBe(true);
     expect(snap.players.find((p) => p.id === h1.id)!.weapon).toBe("rocket_launcher");
     expect(snap.players.find((p) => p.id === h2.id)!.weapon).not.toBe("rocket_launcher");
+
+    // Undo restores BOTH the removed ramp AND Ruben's previous carbine weapon!
+    const undoRpg = game.undoLastMod("Ruben");
+    expect(undoRpg.ok).toBe(true);
+    expect(game.objects.some((o) => o.kind === "ramp")).toBe(false);
+    expect(game.snapshot(h1.id).players.find((p) => p.id === h1.id)!.weapon).toBe("carbine");
 
     // Spawn jump pad + turret, then remove ONLY turrets
     game.applyModText("Ruben", h1.id, "spawn a jump pad in Mid and a turret on A");
@@ -44,6 +50,78 @@ describe("Breachpoint v2 simulation, zero-cheat vision, composable mods & AI co-
     const undo = game.undoLastMod("Ruben");
     expect(undo.ok).toBe(true);
     expect(game.objects.some((o) => o.kind === "turret")).toBe(true);
+  });
+
+  it("MERGE GATE 1: aiming at the 5.4m A-site wall builds a walkable rooftop ramp that lets the player climb onto the roof", () => {
+    const game = new BreachpointGame("ROOF", () => 0.5);
+    const h1 = game.joinHuman("h1", "Ruben", "wardens");
+    game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+
+    // Stand 10m north of the 5.4m A-site wall (a-site-wall-s: x 14..26, z -3..-1, maxY 5.4) and aim directly at it
+    h1.x = 20;
+    h1.y = 0;
+    h1.z = -13;
+    h1.yaw = Math.PI; // looking +Z toward z = -3 wall face
+    h1.pitch = 0.22;
+
+    const res = game.applyModText("Ruben", h1.id, "build a ramp here and give me a rocket launcher");
+    expect(res.ok).toBe(true);
+    const ramp = game.objects.find((o) => o.kind === "ramp")!;
+    expect(ramp).toBeTruthy();
+    expect(ramp.h).toBeCloseTo(5.4, 1);
+
+    // Walk forward straight up the ramp and stop on top of the 5.4m rooftop (z in -3..-1)!
+    let peakY = 0;
+    for (let i = 0; i < 60; i++) {
+      const onRoof = h1.z >= -2.4 && h1.z <= -1.4 && h1.y >= 5.2;
+      game.setInput(h1.id, {
+        forward: onRoof ? 0 : 1,
+        right: 0,
+        yaw: Math.PI,
+        pitch: 0,
+        jump: false,
+        crouch: false,
+        fire: false,
+        reload: false,
+        scoped: false,
+        interact: false,
+      });
+      game.step(0.05);
+      if (h1.y > peakY) peakY = h1.y;
+      if (onRoof) break;
+    }
+    expect(peakY).toBeGreaterThanOrEqual(5.2);
+    expect(h1.y).toBeGreaterThanOrEqual(5.2);
+    expect(h1.z).toBeGreaterThanOrEqual(-3);
+    expect(h1.z).toBeLessThanOrEqual(-1);
+
+    // Undo removes ramp AND reverts RPG back to carbine
+    game.undoLastMod("Ruben");
+    expect(game.objects.some((o) => o.kind === "ramp")).toBe(false);
+    expect(h1.weapon).toBe("carbine");
+  });
+
+  it("MERGE GATE 3: trajectory-validated smoke orders land accurately on MID and TUNNELS", () => {
+    for (const targetZone of ["MID", "TUNNELS"] as const) {
+      const game = new BreachpointGame(`SMK${targetZone[0]}`, () => 0.5);
+      game.joinHuman("h1", "Ruben", "wardens");
+      game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+      game.executeAiCommand({ do: "throw_grenade", zone: targetZone, kind: "smoke" });
+
+      let landed: { x: number; z: number } | null = null;
+      for (let i = 0; i < 360; i++) {
+        game.step(0.05);
+        const smoke = game.grenades.find((g) => g.kind === "smoke" && g.detonated);
+        if (smoke) {
+          landed = { x: smoke.x, z: smoke.z };
+          break;
+        }
+      }
+      expect(landed).not.toBeNull();
+      const targetPos = targetZone === "MID" ? { x: 0, z: 0 } : { x: -24, z: 14 };
+      const err = Math.hypot(landed!.x - targetPos.x, landed!.z - targetPos.z);
+      expect(err).toBeLessThan(4.5);
+    }
   });
 
   it("enforces zero-cheat visibility (wall + smoke occlusion) and team-scoped pings/radio", () => {
@@ -121,7 +199,7 @@ describe("Breachpoint v2 simulation, zero-cheat vision, composable mods & AI co-
     // Ordering AGENT-1 to smoke A_SITE from spawn queues auto-range move instead of throwing short
     const smokeRes = game.executeAiCommand({ do: "throw_grenade", zone: "A_SITE", kind: "smoke" });
     expect(smokeRes.status).toBe("ok");
-    expect(smokeRes.note).toContain("moving closer");
+    expect(smokeRes.note).toContain("clear throwing angle");
   });
 
   it("keeps follow_teammate anchored when the human stands still and avoids empty-team Breach wins", () => {

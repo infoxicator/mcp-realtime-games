@@ -20,6 +20,18 @@ const MAX_SOCKETS = 24;
 const MAX_MESSAGE = 64 * 1024;
 const MESSAGES_A_SECOND = 90;
 
+/** Only public live-mod actions are visible to opposing players; tactical orders stay strictly squad-private. */
+const PUBLIC_TRACE_TOOLS = new Set([
+  "modify_game_rules",
+  "modify_player",
+  "spawn_map_object",
+  "clear_map_objects",
+  "set_atmosphere",
+  "apply_mod_preset",
+  "undo_last_mod",
+  "reset_mods",
+]);
+
 type SocketRole = { role: "new" } | { role: "human"; playerId: string; token: string } | { role: "pov" };
 interface SocketState {
   who: SocketRole;
@@ -112,6 +124,17 @@ export class Arena extends DurableObject<Env> {
     };
   }
 
+  private maySeeTrace(state: SocketState, trace: Trace): boolean {
+    if (state.who.role === "pov") return true;
+    if (PUBLIC_TRACE_TOOLS.has(trace.tool)) return true;
+    if (state.who.role === "human" && this.game) {
+      const p = this.game.players.get(state.who.playerId);
+      const ai = this.game.players.get(AI_PLAYER_ID);
+      return Boolean(p && ai && p.team === ai.team);
+    }
+    return false;
+  }
+
   async order(secret: string, toolName: string, command: AiCommand, sentAt: number): Promise<AiOutcome | null> {
     if (!this.game || !sameText(secret, this.seat)) return null;
     const outcome = this.game.executeAiCommand(command);
@@ -125,7 +148,9 @@ export class Arena extends DurableObject<Env> {
     };
     this.traces.push(trace);
     if (this.traces.length > 30) this.traces.shift();
-    this.broadcast({ type: "trace", trace });
+    for (const [ws, s] of this.sockets) {
+      if (this.maySeeTrace(s, trace)) this.send(ws, { type: "trace", trace });
+    }
     this.broadcastSnapshots();
     return outcome;
   }
@@ -212,7 +237,9 @@ export class Arena extends DurableObject<Env> {
         state.who = { role: "human", playerId: player.id, token };
         ws.serializeAttachment(state.who);
         this.send(ws, { type: "welcome", playerId: player.id, token, room: this.game.room, team: player.team });
-        for (const trace of this.traces.slice(-10)) this.send(ws, { type: "trace", trace });
+        for (const trace of this.traces.slice(-10)) {
+          if (this.maySeeTrace(state, trace)) this.send(ws, { type: "trace", trace });
+        }
         this.send(ws, { type: "snapshot", snapshot: this.game.snapshot(player.id) });
         this.broadcastSnapshots();
         break;
@@ -246,6 +273,13 @@ export class Arena extends DurableObject<Env> {
         this.offers.delete(msg.id);
         if (msg.error || !msg.sdp) pending.reject(new Error(msg.error || "No SDP answer"));
         else pending.resolve(msg.sdp);
+        break;
+      }
+
+      case "vision-live": {
+        if (state.who.role !== "pov") return;
+        this.game.setAiVisionLive(Boolean(msg.live));
+        this.broadcastSnapshots();
         break;
       }
 
@@ -445,17 +479,6 @@ export class Arena extends DurableObject<Env> {
         this.send(ws, { type: "snapshot", snapshot: this.game.snapshot(s.who.playerId) });
       } else if (s.who.role === "pov") {
         this.send(ws, { type: "snapshot", snapshot: this.game.snapshot(AI_PLAYER_ID) });
-      }
-    }
-  }
-
-  private broadcast(message: ServerMessage) {
-    const data = JSON.stringify(message);
-    for (const ws of this.sockets.keys()) {
-      try {
-        ws.send(data);
-      } catch {
-        // closed
       }
     }
   }

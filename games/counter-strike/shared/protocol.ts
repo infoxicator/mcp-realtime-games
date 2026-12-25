@@ -313,6 +313,7 @@ export interface Snapshot {
   winner: Team | null;
   youId: string | null;
   aiConnected: boolean;
+  aiVisionLive: boolean;
   cameraMode: CameraMode;
   damageFromYaw: number | null; // world angle toward last attacker (for directional damage arc)
   damageFlash: number; // 0..1
@@ -409,6 +410,7 @@ export type ClientMessage =
   | { type: "start"; mode?: GameMode; botsPerTeam?: number; botSkill?: BotSkill }
   | { type: "switch_team"; team: Team }
   | { type: "stream-answer"; id: string; sdp?: string; error?: string }
+  | { type: "vision-live"; live: boolean }
   | { type: "voice"; on: boolean }
   | { type: "speaking"; on: boolean; ai?: boolean }
   | { type: "rtc"; to: string; signal: unknown };

@@ -27,6 +27,7 @@ let seat = "";
 let origin = "";
 let room = "";
 let drawnAt = 0;
+let sessionStartedAt = Date.now();
 let cameraOverride: CameraMode | undefined;
 const nextPrompt = createPrompts();
 const traces = new TraceLog();
@@ -36,6 +37,7 @@ const app = new App({ name: "breachpoint-ai-pov", version: "0.2.0" }, {});
 const stream = createStream(outputCanvas, {
   send: (msg) => link?.send(msg),
   onChange(live) {
+    link?.send({ type: "vision-live", live });
     const badge = el("live");
     badge.dataset.ok = String(live);
     badge.dataset.live = String(live);
@@ -135,9 +137,11 @@ function receive(msg: ServerMessage) {
   } else if (msg.type === "trace") {
     traces.add(msg.trace);
     traces.render(el("trace"));
-    const tCheck = el("check-tool");
-    tCheck.dataset.ok = "true";
-    tCheck.textContent = `2. Tool verified: ${msg.trace.tool} (${msg.trace.latencyMs}ms)`;
+    if (msg.trace.status === "ok" && msg.trace.at >= sessionStartedAt) {
+      const tCheck = el("check-tool");
+      tCheck.dataset.ok = "true";
+      tCheck.textContent = `2. Tool verified: ${msg.trace.tool} (${msg.trace.latencyMs}ms)`;
+    }
   } else if (msg.type === "error") {
     el("status").textContent = msg.message;
     if (msg.fatal) stream.hangUp();
@@ -151,11 +155,15 @@ function joinSeat(meta: Record<string, unknown> | undefined) {
   seat = nextSeat;
   origin = nextOrigin;
   room = seat.slice(0, 4);
+  sessionStartedAt = Date.now();
   el("room").textContent = `ROOM ${room}`;
   link?.close();
   const wsOrigin = origin.replace(/^http/, "ws");
   link = connectRoom(`${wsOrigin}/api/rooms/${room}/ws`, {
-    onOpen: () => link?.send({ type: "pov", seat }),
+    onOpen: () => {
+      link?.send({ type: "pov", seat });
+      if (stream.live) link?.send({ type: "vision-live", live: true });
+    },
     onMessage: receive,
   });
 }

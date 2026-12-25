@@ -2,7 +2,7 @@
 
 A multiplayer, **live-moddable 3D Counter-Strike–style FPS** on Cloudflare Durable Objects where **ChatGPT joins your squad as `AGENT-1`** — seeing its own live 3D first-person POV over **MCP Realtime (`io.modelcontextprotocol/realtime`) WebRTC video**, coordinating over **ChatGPT Voice**, and modifying the game's physics, weapons, lighting, and 3D arena **live while you play**.
 
-- **Upgraded 3D Sunfall Arena:** Three.js WebGL with gradient sky domes, curved stone archways, playable elevated **A & B Balconies** with stone staircases, striped Mediterranean market awnings, string lights, A-Site Bell Tower & B-Site Radar Mast landmarks, organic sand/travertine ground, sculpted articulated tactical soldiers, 3D weapon viewmodels (`AK-47`, `M4A1-S`, `AWP` scope, `Nova`, `Deagle`, `RPG-7 Rocket Launcher`, `Plasma Katana`), persistent bullet impact decals, sparks, layered 7-puff volumetric smoke, and spatial Web Audio SFX.
+- **Upgraded 3D Sunfall Arena & Classic Counter-Strike Models:** Three.js WebGL with gradient sky domes, curved stone archways, playable elevated **A & B Balconies** with stone staircases, striped Mediterranean market awnings, string lights, A-Site Bell Tower & B-Site Radar Mast landmarks, organic sand/travertine ground, Blender-modeled classic Counter-Strike **CT (SAS/SEAL PASGT helmet, gas mask, goggles, navy BDU & Kevlar flak vest)** vs **T (Phoenix Connexion black ski mask, field jacket, leather chest rig & crimson armband)** characters with bent-knee locomotion, Blender first-person **M4A1-S** & **AK-47** viewmodels (plus `AWP`, `Nova`, `Deagle`, `RPG-7`, `Plasma Katana`), persistent bullet impact decals, sparks, layered 7-puff volumetric smoke, and spatial Web Audio SFX.
 - **Composable Live Mid-Match Modification:** Type multi-clause requests in the **Live Mod Console (`M`)** (*"build a ramp here and give me a rocket launcher"*, *"add a trampoline"*, *"make everyone tiny"*, *"put stairs to the roof"*, *"bind q to grenade"*, *"remove turrets"*, *"undo"*) or ask ChatGPT out loud in Voice. Supports crosshair-relative 3D geometry placement, personal player upgrades, holographic materialization animations, smooth lighting transitions, and shared mod history with one-click Undo.
 - **Zero-Cheat Human + AI Collaboration:** Friends join `/room/ABCD` on AGENT-1's co-op squad (joining mid-match never interrupts an ongoing game) with team-scoped WebRTC voice chat, radio, and 3D pings. ChatGPT watches AGENT-1's live 1280×720 15 fps 3D POV stream with zero-cheat line-of-sight & smoke occlusion (fading `?` last-seen radar markers), auto-ranging grenades, persistent teammate escort, and proactive rate-limited Voice callouts.
 
@@ -10,7 +10,7 @@ A multiplayer, **live-moddable 3D Counter-Strike–style FPS** on Cloudflare Dur
 
 | Live Mid-Match Modification (Sunset + Crosshair Ramp + Jump Pad + Personal RPG-7) | AGENT-1's Live 3D POV Stream (MCP App → ChatGPT Voice) |
 | --- | --- |
-| ![Live mid-match modification](docs/cyber-neon-mod.png) | ![AGENT-1 3D POV](docs/ai-pov.png) |
+| ![Live mid-match modification](docs/sunset-mod.png) | ![AGENT-1 3D POV](docs/ai-pov.png) |
 
 ---
 
