@@ -6,7 +6,7 @@ import {floating} from '../src/shared/clay';
 import {getIndexAbove} from '@tldraw/utils';
 import {AI_ID,Game,type GameEvent,type GameState,type Player} from './game';
 import {brief,sayFor,type Say} from './prompts';
-import {turnServers,type TurnBindings} from './turn';
+import {networkName,turnServers,type TurnBindings} from './turn';
 import {parseColor,shapePath,smooth,type ShapeInput} from './drawing';
 import {applyEdit,closedAt,inOrder,lastMark,nextMark,pathSize,strokeShape} from './shapes';
 
@@ -36,7 +36,8 @@ interface Room{
  usedAt:number;
  canvasLine?:string;
 }
-interface Attachment{playerId?:string;host?:boolean;openedAt:number}
+interface Attachment{playerId?:string;host?:boolean;openedAt:number;network:string}
+interface RoomBindings extends TurnBindings{POINTERS:DurableObjectNamespace<Pointer>}
 interface Rate{since:number;count:number}
 interface EphemeralCamera{turn:number;actorId:string;at:number}
 
@@ -67,7 +68,7 @@ const randomKey=(length:number)=>{
 const no=(text:string,data?:Record<string,unknown>):AiReply=>({ok:false,text,...(data?{data}:{})});
 
 /** Authoritative Durable Object room: five-mode game state, WebSockets, ephemeral camera relay, and strict secret isolation. */
-export class DoodleRoom extends DurableObject<TurnBindings>{
+export class DoodleRoom extends DurableObject<RoomBindings>{
  private room?:Room;
  private game?:Game;
  private shapes=new Map<string,BoardShape>();
@@ -81,7 +82,7 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
  private camera?:EphemeralCamera;
  private callCache=new Map<string,AiReply>();
 
- constructor(ctx:DurableObjectState,env:TurnBindings){
+ constructor(ctx:DurableObjectState,env:RoomBindings){
   super(ctx,env);
   void ctx.blockConcurrencyWhile(async()=>{
    const room=await ctx.storage.get<Room>('room');
@@ -158,10 +159,11 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
  async fetch(request:Request):Promise<Response>{
   if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('Use a WebSocket',{status:426});
   if(!this.room)return new Response('No such room',{status:404});
+  const network=await networkName(request.headers);
   if(this.ctx.getWebSockets().length>=MAX_SOCKETS)return new Response('This room is full',{status:429});
   const {0:client,1:server}=new WebSocketPair();
   this.ctx.acceptWebSocket(server);
-  server.serializeAttachment({openedAt:Date.now()} satisfies Attachment);
+  server.serializeAttachment({openedAt:Date.now(),network} satisfies Attachment);
   return new Response(null,{status:101,webSocket:client});
  }
  private meta(ws:WebSocket){return ws.deserializeAttachment() as Attachment;}
@@ -267,6 +269,8 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
   if(player.host)for(const wake of this.hostWaiters.splice(0))wake();
   this.views();
   await this.save();
+  // Only the host key makes this the room that a canvas on the same network attaches to.
+  if(host)await this.env.POINTERS.get(this.env.POINTERS.idFromName(meta.network)).set(game.state.code);
  }
 
  private async gallery():Promise<Drawing[]>{
@@ -571,7 +575,8 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
     if(!state.turn?.startedAt)return no('The performer is still setting up their camera. Wait for them to begin.');
     const ai=game.player(AI_ID)!,quoted=JSON.stringify(call.word.slice(0,40));
     const {result,points}=await this.guess(ai,call.word,'mcp',call.turn);
-    this.command('submit_guess',quoted,{},result==='correct'?'"•••••" ✓':undefined);
+    // A refused guess can hold the answer too, and others may still be guessing.
+    this.command('submit_guess',quoted,{},result==='correct'?'"•••••" ✓':result==='wrong'?undefined:'"•••••"');
     if(result==='correct')return {ok:true,text:`Correct! You get ${points} points.`,data:{correct:true,points,turn:state.turnNo}};
     if(result==='slow')return no('Too fast. One guess at a time.');
     if(result==='long')return no('Give one guess at a time, as one word or short phrase.');

@@ -62,7 +62,10 @@ test('examples/realtime-host forwards _meta["io.modelcontextprotocol/realtime"] 
   await expect(page.getByText('doodle-stage',{exact:true})).toBeVisible({timeout:10_000});
 
   // Invoke `open_doodle_room` from the real host UI
-  await page.getByRole('button',{name:/open_doodle_room/}).click();
+  await page.getByRole('button',{name:'open_doodle_room',exact:true}).click();
+  // Newer versions of the host choose a tool first, and call it with a second button.
+  const call=page.getByRole('button',{name:'Call open_doodle_room'});
+  if(await call.count())await call.click();
 
   // `realtime-host` MUST forward `_meta["io.modelcontextprotocol/realtime"]` and pop the consent dialog for `doodle-stage`!
   const consentBtn=page.getByRole('button',{name:/Allow|Connect|Agree/i});
