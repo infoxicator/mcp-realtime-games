@@ -2,7 +2,7 @@
 
 A multiplayer, **live-moddable 3D Counter-Strike–style FPS** on Cloudflare Durable Objects where **ChatGPT joins your squad as `AGENT-1`** — seeing its own live 3D first-person POV over **MCP Realtime (`io.modelcontextprotocol/realtime`) WebRTC video**, coordinating over **ChatGPT Voice**, and modifying the game's physics, weapons, lighting, and 3D arena **live while you play**.
 
-- **Upgraded 3D Sunfall Arena & Classic Counter-Strike Models:** Three.js WebGL with gradient sky domes, curved stone archways, playable elevated **A & B Balconies** with stone staircases, striped Mediterranean market awnings, string lights, A-Site Bell Tower & B-Site Radar Mast landmarks, organic sand/travertine ground, realistic skinned **CT** (navy camo, PASGT-style helmet, plate carrier) and **T** (balaclava, field jacket, AK chest rig) operators with simulated cloth folds, baked textures and run / strafe / crouch / aim / reload / death animation, matching first-person sleeves and gloves, Blender-modeled `M4A1-S`, `AK-47`, `Deagle`, `AWP` and `M3` (plus live-mod `RPG-7` and `Plasma Katana`), persistent bullet impact decals, sparks, layered 7-puff volumetric smoke, and spatial Web Audio SFX.
+- **Upgraded 3D Sunfall Arena & Classic Counter-Strike Models:** Three.js WebGL with gradient sky domes, curved stone archways, playable elevated **A & B Balconies** with stone staircases, striped Mediterranean market awnings, string lights, A-Site Bell Tower & B-Site Radar Mast landmarks, organic sand/travertine ground, realistic skinned **CT** (navy camo, PASGT-style helmet, plate carrier) and **T** (balaclava, field jacket, AK chest rig) operators with simulated cloth folds, baked textures and run / strafe / crouch / aim / reload / death animation, matching first-person sleeves and gloves, Blender-modeled `M4A1-S`, `AK-47`, `Deagle`, `AWP`, `M3`, `RPG-7` and `Plasma Katana`, each with hands fitted to its own grip, persistent bullet impact decals, sparks, layered 7-puff volumetric smoke, and spatial Web Audio SFX.
 - **Composable Live Mid-Match Modification:** Type multi-clause requests in the **Live Mod Console (`M`)** (*"build a ramp here and give me a rocket launcher"*, *"add a trampoline"*, *"make everyone tiny"*, *"put stairs to the roof"*, *"bind q to grenade"*, *"remove turrets"*, *"undo"*) or ask ChatGPT out loud in Voice. Supports crosshair-relative 3D geometry placement, personal player upgrades, holographic materialization animations, smooth lighting transitions, and shared mod history with one-click Undo.
 - **Zero-Cheat Human + AI Collaboration:** Friends join `/room/ABCD` on AGENT-1's co-op squad (joining mid-match never interrupts an ongoing game) with team-scoped WebRTC voice chat, radio, and 3D pings. ChatGPT watches AGENT-1's live 1280×720 15 fps 3D POV stream with zero-cheat line-of-sight & smoke occlusion (fading `?` last-seen radar markers), auto-ranging grenades, persistent teammate escort, and proactive rate-limited Voice callouts.
 
@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-Open **<http://127.0.0.1:8787>**, copy the `/room/ABCD` invite link for friends, and click **Deploy & Play**. Bots automatically fill empty seats so one human + AI (or a full squad of friends) can jump straight in.
+Open **<http://127.0.0.1:8787>**, copy the `/room/ABCD` invite link for friends, and click **Play**. Bots automatically fill empty seats so one human + AI (or a full squad of friends) can jump straight in.
 
 ### Controls
 
@@ -34,7 +34,7 @@ Open **<http://127.0.0.1:8787>**, copy the `/room/ABCD` invite link for friends,
 | Aim / Fire / Sniper Scope | Mouse (click to lock) · Left-Click · Right-Click |
 | Reload | `R` |
 | Throw Grenade (modifiable live!) / Throw Tactical Smoke | `G` (rebindable via mods) · `F` (instant Smoke) |
-| Tactical Loadout (AK-47 / M4A1-S / AWP / Nova / Deagle) | `B` or `1`–`5` |
+| Weapons (AK-47 / M4A1-S / AWP / Nova / Deagle / RPG-7 / Plasma Katana) | `B` or `1`–`7` |
 | **Live Game Modifier Console** | `M` |
 | Tactical 3D Ping | `V` |
 | Plant / Defuse Charge (Breach mode) | `E` |
@@ -117,6 +117,6 @@ POLYFILL_DIR=/path/to/extensions/chatgpt-channels-polyfill npm run test:e2e
 
 ![CT and T operators in Sunfall](docs/characters.png)
 
-`scripts/characters/build.sh` rebuilds everything in `assets/` with Blender 5.2+: it rigs the base body, simulates the clothing, models the gear, bakes a 2K color and 1K normal atlas per team, animates the rig and compresses the result. It takes about a minute. `client/soldiers.ts` loads the assets and drives the animation.
+`scripts/characters/build.sh` rebuilds everything in `assets/` with Blender 5.2+: it rigs the base body, simulates the clothing, models the gear, bakes a 2K color and 1K normal atlas per team, fits both hands to every weapon (the palm slides in and each finger closes until it touches the mesh), animates the rig and compresses the result. Each weapon carries a marker at the end of its barrel, which is where the game draws muzzle flashes and starts tracers. It takes about a minute. `client/soldiers.ts` loads the assets and drives the animation.
 
 The base anatomy is the CC0 *Realistic Male Body* by Dan Ulrich from Blender Studio's [Human Base Meshes](https://www.blender.org/download/demo-files/#assets). Clothing, gear, weapons, textures and animation are original; no Valve assets are used.

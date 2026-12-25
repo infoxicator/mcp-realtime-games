@@ -379,6 +379,7 @@ export class SunfallRenderer {
     this.camera.add(vmFill);
 
     this.viewmodelMuzzle = createMuzzleFlash(0.34);
+    this.drawInFront(this.viewmodelMuzzle);
     this.viewmodelLight = new THREE.PointLight("#fbbf24", 0, 6);
     this.viewmodelRoot.position.set(0.24, -0.22, -0.44);
     this.viewmodelRoot.add(this.viewmodelMuzzle, this.viewmodelLight);
@@ -610,6 +611,13 @@ export class SunfallRenderer {
     }
   }
 
+  /** Squeeze an object into the nearest slice of the depth buffer, so walls you stand against never swallow it. */
+  private drawInFront(o: THREE.Object3D) {
+    const gl = this.renderer.getContext();
+    o.onBeforeRender = () => gl.depthRange(0, 0.1);
+    o.onAfterRender = () => gl.depthRange(0, 1);
+  }
+
   private setViewmodelWeapon(weapon: WeaponId, team: string) {
     this.viewmodelWeapon = weapon;
     this.viewmodelTeam = team;
@@ -618,6 +626,7 @@ export class SunfallRenderer {
     this.viewmodelGun = buildViewmodel(weapon, team);
     this.viewmodelGun.scale.setScalar(VIEWMODEL_SCALE);
     this.viewmodelGun.traverse((o) => {
+      this.drawInFront(o);
       o.castShadow = false;
       o.frustumCulled = false;
     });
@@ -1199,12 +1208,12 @@ export class SunfallRenderer {
     }
 
     // Shots: tracers + bullet impact decals + sparks!
+    const fired: { shot: Snapshot["shots"][number]; to: THREE.Vector3 }[] = [];
     for (const shot of snap.shots) {
       if (this.seenShots.has(shot.id)) continue;
       this.seenShots.add(shot.id);
-      const from = new THREE.Vector3(shot.from.x, shot.from.y, shot.from.z);
       const to = new THREE.Vector3(shot.to.x, shot.to.y, shot.to.z);
-      this.spawnTracer(from, to, shot.tracer, shot.team, nowSec);
+      fired.push({ shot, to });
       if (shot.hitSurface) this.spawnImpactEvidence(to, shot.hitSurface, nowSec);
       if (viewer && shot.shooterId === viewer.id && shot.id > this.lastShotTick) {
         this.lastShotTick = shot.id;
@@ -1330,6 +1339,20 @@ export class SunfallRenderer {
         this.viewmodelMuzzle.material.rotation = nowSec * 40;
         this.viewmodelLight.intensity = viewer.muzzleFlash > 0.3 ? 3.8 : 0;
       }
+    }
+
+    // The server traces shots from the eye; draw them from the barrel, now that camera and weapons are in place.
+    if (fired.length) this.camera.updateMatrixWorld(true);
+    for (const { shot, to } of fired) {
+      const muzzle =
+        shot.weapon === "laser_blade"
+          ? null
+          : shot.shooterId === viewer?.id && this.viewmodelRoot.visible
+            ? this.viewmodelMuzzle.getWorldPosition(new THREE.Vector3())
+            : shot.shooterId === viewer?.id
+              ? null
+              : this.soldiers.get(shot.shooterId)?.soldier.muzzlePosition();
+      this.spawnTracer(muzzle ?? new THREE.Vector3(shot.from.x, shot.from.y, shot.from.z), to, shot.tracer, shot.team, nowSec);
     }
 
     this.renderer.render(this.scene, this.camera);

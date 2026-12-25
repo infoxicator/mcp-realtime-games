@@ -16,8 +16,8 @@ all(){ local p; for p in $pids; do wait $p; done; pids=() }
 gltf(){ npx -y @gltf-transform/cli@4 "$@" >/dev/null }
 pids=()
 echo "base mesh, rig, weapons";   stage 6_weapons.py & weapons=$!; stage 0_base.py; stage 1_rig.py
-echo "cloth simulation";          for g in Pants ShirtCT JacketT; do stage 2_cloth.py $g & pids+=($!); done; all; stage 2_join.py
-echo "gear, bake, animation";     for t in ct t; do ( stage 3_gear.py $t && stage 4_bake.py $t && stage 5_animate.py $t ) & pids+=($!); done; all; wait $weapons
+echo "cloth simulation";          for g in Pants ShirtCT JacketT; do stage 2_cloth.py $g & pids+=($!); done; all; stage 2_join.py; wait $weapons
+echo "gear, bake, grips, animation";   for t in ct t; do ( stage 3_gear.py $t && stage 4_bake.py $t && stage 5_animate.py $t ) & pids+=($!); done; all
 echo "compress"
 cd $ROOT/work
 for n in operator-ct operator-t arms-ct arms-t weapons; do

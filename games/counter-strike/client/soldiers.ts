@@ -21,23 +21,19 @@ import { WEAPON_SPECS } from "../shared/weapons";
  */
 type Side = "ct" | "t";
 type BodyClip = "idle" | "run" | "crouch" | "crouchwalk" | "death";
-type ArmClip = "arms_rifle" | "arms_pistol" | "arms_reload" | "arms_death";
+/** One grip per weapon, fitted to its mesh in Blender, plus the two shared motions. */
+type ArmClip = `arms_${WeaponId}` | "arms_reload" | "arms_death";
 const BODY_CLIPS: BodyClip[] = ["idle", "run", "crouch", "crouchwalk", "death"];
-const ARM_CLIPS: ArmClip[] = ["arms_rifle", "arms_pistol", "arms_reload", "arms_death"];
+const ARM_CLIPS: ArmClip[] = [
+  ...(Object.keys(WEAPON_SPECS) as WeaponId[]).map((w) => `arms_${w}` as const),
+  "arms_reload",
+  "arms_death",
+];
 const ARM_BONE = /^(Clavicle|UpperArm|ForeArm|Hand|Index|Middle|Ring|Pinky|Thumb)/;
 const FACE_FORWARD = Math.PI;
 /** Ground speed, in m/s, at which a clip played at normal rate does not slide. */
 const RUN_CLIP_SPEED = 2.6;
 const CROUCH_CLIP_SPEED = 1.05;
-const MUZZLE_Z: Record<WeaponId, number> = {
-  carbine: -0.66,
-  rifle: -0.69,
-  deagle: -0.21,
-  sniper: -0.89,
-  shotgun: -0.63,
-  rocket_launcher: -0.72,
-  laser_blade: -0.4,
-};
 
 interface OperatorTemplate {
   scene: THREE.Object3D;
@@ -52,7 +48,7 @@ const arms: Partial<Record<Side, THREE.Object3D>> = {};
 let weapons: THREE.Object3D | null = null;
 
 const sideOf = (team: string): Side => (team === "wardens" ? "ct" : "t");
-const holdsPistol = (weapon: WeaponId) => weapon === "deagle" || weapon === "laser_blade";
+const reloadsRifle = (weapon: WeaponId) => weapon !== "deagle" && weapon !== "laser_blade";
 
 /** Decode straight from bytes: an MCP App's CSP may block blob: and data: URLs. */
 async function texture(bytes: Uint8Array, srgb: boolean): Promise<THREE.Texture> {
@@ -182,44 +178,6 @@ export function createMuzzleFlash(size: number): THREE.Sprite {
   return flash;
 }
 
-/** RPG-7 and Plasma Katana: live-mod weapons without a real-world Counter-Strike model. */
-function buildModWeapon(weapon: WeaponId): THREE.Group {
-  const g = new THREE.Group();
-  const dark = new THREE.MeshStandardMaterial({ color: "#2b3138", metalness: 0.3, roughness: 0.5 });
-  if (weapon === "laser_blade") {
-    const glow = new THREE.MeshStandardMaterial({ color: "#22d3ee", emissive: "#22d3ee", emissiveIntensity: 1.4 });
-    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.24, 12), dark);
-    hilt.position.set(0, -0.045, 0.02);
-    hilt.rotation.x = -0.35;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.74, 0.045), glow);
-    blade.position.set(0, 0.42, -0.14);
-    blade.rotation.x = -0.35;
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.72, 0.016), new THREE.MeshBasicMaterial({ color: "#ecfeff" }));
-    core.position.copy(blade.position);
-    core.rotation.copy(blade.rotation);
-    g.add(hilt, blade, core);
-    return g;
-  }
-  const olive = new THREE.MeshStandardMaterial({ color: "#4a5638", roughness: 0.7 });
-  const wood = new THREE.MeshStandardMaterial({ color: "#6b3f22", roughness: 0.6 });
-  const tubeZ = (r0: number, r1: number, len: number, z: number, mat: THREE.Material) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, len, 18), mat);
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(0, 0.055, z);
-    g.add(m);
-  };
-  tubeZ(0.02, 0.02, 0.86, -0.02, dark);
-  tubeZ(0.03, 0.03, 0.26, 0.05, wood);
-  tubeZ(0.055, 0.022, 0.12, 0.45, dark);
-  tubeZ(0.042, 0.018, 0.12, -0.5, olive);
-  tubeZ(0.008, 0.042, 0.2, -0.66, olive);
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.042), wood);
-  grip.position.set(0, -0.045, 0.02);
-  grip.rotation.x = -0.25;
-  g.add(grip);
-  return g;
-}
-
 /** A weapon with its grip at the origin and its barrel along -Z. */
 function buildWeapon(weapon: WeaponId): THREE.Group {
   const g = new THREE.Group();
@@ -229,8 +187,6 @@ function buildWeapon(weapon: WeaponId): THREE.Group {
     turned.rotation.y = FACE_FORWARD;
     turned.add(source.clone(true));
     g.add(turned);
-  } else {
-    g.add(buildModWeapon(weapon));
   }
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = true;
@@ -242,7 +198,7 @@ function buildWeapon(weapon: WeaponId): THREE.Group {
 export function buildViewmodel(weapon: WeaponId, team: string): THREE.Group {
   const side = sideOf(team);
   const g = buildWeapon(weapon);
-  const source = arms[side]?.getObjectByName(`Arms_${side}_${holdsPistol(weapon) ? "pistol" : "rifle"}`);
+  const source = arms[side]?.getObjectByName(`Arms_${side}_${weapon}`);
   if (source) {
     const held = new THREE.Group();
     held.rotation.y = FACE_FORWARD;
@@ -255,7 +211,12 @@ export function buildViewmodel(weapon: WeaponId, team: string): THREE.Group {
   }
   return g;
 }
-export const muzzleOffset = (weapon: WeaponId) => new THREE.Vector3(0, 0.045, MUZZLE_Z[weapon]);
+
+/** End of the barrel relative to the grip, read from the marker modelled into each weapon (barrel along -Z). */
+export function muzzleOffset(weapon: WeaponId): THREE.Vector3 {
+  const marker = weapons?.getObjectByName(`${weapon}_muzzle`);
+  return marker ? new THREE.Vector3(-marker.position.x, marker.position.y, -marker.position.z) : new THREE.Vector3(0, 0.045, -0.6);
+}
 
 const qa = new THREE.Quaternion();
 const qb = new THREE.Quaternion();
@@ -348,7 +309,7 @@ export class Soldier {
         action.timeScale = 0;
       }
       action.play();
-      action.setEffectiveWeight(name === "idle" || name === (holdsPistol(p.weapon) ? "arms_pistol" : "arms_rifle") ? 1 : 0);
+      action.setEffectiveWeight(name === "idle" || name === `arms_${p.weapon}` ? 1 : 0);
       this.actions.set(name, action);
     }
     const idle = this.actions.get("idle");
@@ -362,7 +323,12 @@ export class Soldier {
     this.gun = buildWeapon(weapon);
     this.gun.rotation.y = FACE_FORWARD;
     this.gunMount.add(this.gun);
-    this.muzzle.position.set(0, 0.045, -MUZZLE_Z[weapon] + 0.05);
+    this.muzzle.position.copy(muzzleOffset(weapon)).applyAxisAngle(UP, FACE_FORWARD);
+  }
+
+  /** Where this player's shots leave the barrel, in world space. */
+  muzzlePosition(): THREE.Vector3 | null {
+    return this.gun ? this.muzzle.getWorldPosition(new THREE.Vector3()) : null;
   }
 
   dispose() {
@@ -393,8 +359,8 @@ export class Soldier {
     this.legYaw += (heading - this.legYaw) * damp(10, dt);
 
     const body: BodyClip = !p.alive ? "death" : p.crouching ? (moving ? "crouchwalk" : "crouch") : moving ? "run" : "idle";
-    const hold: ArmClip = holdsPistol(p.weapon) ? "arms_pistol" : "arms_rifle";
-    const armClip: ArmClip = !p.alive ? "arms_death" : p.reloading > 0 && hold === "arms_rifle" ? "arms_reload" : hold;
+    const hold: ArmClip = `arms_${p.weapon}`;
+    const armClip: ArmClip = !p.alive ? "arms_death" : p.reloading > 0 && reloadsRifle(p.weapon) ? "arms_reload" : hold;
     const ease = damp(p.alive ? 12 : 30, dt);
     for (const [name, action] of this.actions) {
       const target = name === body || name === armClip ? 1 : 0;

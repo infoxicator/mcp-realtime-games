@@ -69,12 +69,12 @@ const voice = createSquadVoice({
 
 function renderVoiceButtons() {
   $("voice-join-btn").textContent = voice.on
-    ? `Leave Squad Voice (${voice.connected} connected)`
-    : "Join Squad Voice";
+    ? `Leave voice chat (${voice.connected} connected)`
+    : "Join voice chat";
   $("voice-mute-btn").hidden = !voice.on;
-  $("voice-mute-btn").textContent = voice.muted ? "Unmute Mic" : "Mute Mic";
+  $("voice-mute-btn").textContent = voice.muted ? "Unmute mic" : "Mute mic";
   $("voice-ai-btn").hidden = !voice.on;
-  $("voice-ai-btn").textContent = voice.bridged ? "Sharing ChatGPT's Voice ✓" : "Share ChatGPT's Voice";
+  $("voice-ai-btn").textContent = voice.bridged ? "Sharing ChatGPT's voice ✓" : "Share ChatGPT's voice";
 }
 
 function isAnyModalOpen(): boolean {
@@ -106,6 +106,14 @@ function releaseAllInputs() {
       },
     });
   }
+}
+
+/** The same menu opens the game and pauses it; once playing, name and team move out of the way with the match options. */
+function setMenuPaused(paused: boolean) {
+  $("play-btn").textContent = paused ? "Resume" : "Play";
+  $("pause-actions").hidden = !paused;
+  if (paused) $("match-options").prepend(...$("identity").children);
+  else $("identity").append(...[$("player-name"), $("player-team")].map((field) => field.closest("label")!));
 }
 
 function closeSubModals() {
@@ -397,7 +405,7 @@ function updateHud(snap: Snapshot) {
   histEl.innerHTML = "";
   if (snap.modHistory.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "No live modifications yet.";
+    li.textContent = "No changes yet.";
     histEl.append(li);
   } else {
     for (const h of [...snap.modHistory].reverse()) {
@@ -413,10 +421,8 @@ function updateHud(snap: Snapshot) {
       tbody.innerHTML = "";
       const list = snap.players.filter((p) => p.team === team).sort((a, b) => b.kills - a.kills);
       for (const p of list) {
-        const isAlly = me ? p.team === me.team : true;
-        const zoneText = isAlly || p.spotted ? ZONE_DEFS[p.zone].shortLabel : "—";
         const tr = document.createElement("tr");
-        tr.innerHTML = `<td>${escapeHtml(p.name)}${p.speaking ? " 🎙" : ""}${!p.alive ? " ☠" : ""}</td><td>${zoneText}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>`;
+        tr.innerHTML = `<td>${escapeHtml(p.name)}${p.speaking ? " 🎙" : ""}${!p.alive ? " ☠" : ""}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>`;
         tbody.append(tr);
       }
     }
@@ -620,8 +626,7 @@ $("play-btn").onclick = () => {
 
   $("menu-overlay").hidden = true;
   $("hud").hidden = false;
-  $("play-btn").textContent = "RESUME MATCH";
-  $("restart-btn").hidden = false;
+  setMenuPaused(true);
   requestLock();
 };
 
@@ -662,6 +667,16 @@ $<HTMLFormElement>("mod-form").onsubmit = (e) => {
   link?.send({ type: "mod_text", text, aimPoint: lastAimPoint });
   input.value = "";
 };
+
+const tabs = document.querySelectorAll<HTMLButtonElement>("[data-tab]");
+for (const tab of tabs) {
+  tab.onclick = () => {
+    for (const t of tabs) {
+      t.setAttribute("aria-selected", String(t === tab));
+      $(`tab-${t.dataset.tab}`).hidden = t !== tab;
+    }
+  };
+}
 
 document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
   btn.onclick = () => {
@@ -709,7 +724,7 @@ $("copy-invite-btn").onclick = async () => {
   try {
     await navigator.clipboard.writeText(url);
     $("copy-invite-btn").textContent = "Copied!";
-    setTimeout(() => ($("copy-invite-btn").textContent = "Copy Invite Link"), 1600);
+    setTimeout(() => ($("copy-invite-btn").textContent = "Copy invite link"), 1600);
   } catch {
     $("menu-error").textContent = `Invite URL: ${url}`;
   }
@@ -722,6 +737,8 @@ $("new-room-btn").onclick = async () => {
     history.replaceState(null, "", `/room/${data.room}`);
     deployed = false;
     yawSynced = false;
+    setMenuPaused(false);
+    $("hud").hidden = true;
     await connectToRoom(data.room);
   }
 };

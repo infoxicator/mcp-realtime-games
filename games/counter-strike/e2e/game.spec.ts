@@ -51,6 +51,7 @@ test("multiplayer room syncs composable live mods, undo, and never restarts matc
       await enemy.goto(`${baseURL}/room/${room}`);
       await enemy.locator("#player-name").fill("Rival");
       await enemy.locator("#player-team").selectOption("raiders");
+      await enemy.locator("#settings summary").click();
       await enemy.locator("#toggle-ai-log").check();
       await enemy.locator("#play-btn").click();
       await enemy.locator("#hud").waitFor({ state: "visible" });

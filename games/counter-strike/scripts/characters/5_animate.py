@@ -48,19 +48,105 @@ def hand(s,wrist,point,palm,pole,twist=.5):
     aim(pb[f'ForeArm_{s}'],pb[f'ForeArm_{s}'].head.copy(),fd,pr,f0.normalized().lerp(V(palm).normalized(),twist))
     b=pb[f'Hand_{s}']; aim(b,b.head.copy(),V(point),pr,V(palm))
 # --------------------------------------------------------------- weapon frame: grip sits at the Weapon bone head
-def arms(kind,dy=0.0,reload=0.0):
-    w=pb['Weapon'].matrix@rest['Weapon'].inverted(); o=pb['Weapon'].head.copy(); r=w.to_3x3(); W=lambda x,y,z:o+r@V((x,y,z)); D=lambda *v:r@V(v)
-    if kind=='pistol':
-        hand('R',W(-.012,.085,-.060),D(.05,-1,.18),D(1,.0,0),V((-.75,.35,-.75)))
-        finger_curl('R',{'Index':(12,30,18),'Middle':(55,75,40),'Ring':(58,78,42),'Pinky':(60,80,42)},(8,8,4))
-        hand('L',W(.052,.070,-.082),D(-.42,-.92,.12),D(-.90,.36,.10),V((.8,.25,-.8)))
+# Hands are fitted to the real weapon meshes: the palm slides in until it touches, then each finger closes until it does.
+WEAPONS=('carbine','rifle','sniper','shotgun','rocket_launcher','deagle','laser_blade')
+from mathutils.bvhtree import BVHTree
+import bmesh
+with bpy.data.libraries.load(S+'/work/s6.blend') as (src,dst): dst.objects=list(WEAPONS)
+def solids(ob):
+    """One closest-point tree per closed part, so the distance to their union has a reliable sign."""
+    bm=bmesh.new(); bm.from_mesh(ob.data); seen=set(); out=[]
+    for f0 in bm.faces:
+        if f0 in seen: continue
+        st=[f0]; seen.add(f0); part=[]
+        while st:
+            f=st.pop(); part.append(f)
+            for v in f.verts:
+                for g in v.link_faces:
+                    if g not in seen: seen.add(g); st.append(g)
+        vs=list({v for f in part for v in f.verts}); ix={v:i for i,v in enumerate(vs)}
+        out.append(BVHTree.FromPolygons([v.co.copy() for v in vs],[[ix[v] for v in f.verts] for f in part])); vol=sum(f.calc_center_median().dot(f.normal)*f.calc_area() for f in part)
+        if vol<=0: print('inside-out part in',ob.name,len(part))
+    bm.free(); return out
+SOLID={o.name:solids(o) for o in dst.objects}
+def gap(weapon,p):
+    best=1
+    for t in SOLID[weapon]:
+        co,n,_,d=t.find_nearest(p,best)
+        if co: best=min(best,-d if (p-co).dot(n)<-.5*d else d) # beside a sharp edge the dot is ~0, which is outside
+    return best
+def gun():
+    """Origin and orientation of the held weapon in armature space."""
+    return pb['Weapon'].head.copy(),(pb['Weapon'].matrix@rest['Weapon'].inverted()).to_3x3()
+FINGER=.0082; CURL_RATE={'Thumb':(.7,1,1)}; CURL_MAX={'Thumb':(30,45,50)}
+def close(weapon,s,names,start=None):
+    """Curl fingers a little at a time; a joint stops as soon as anything beyond it would enter the weapon."""
+    x=1 if s=='L' else -1; o,r=gun(); ri=r.inverted(); H=pb[f'Hand_{s}'].matrix.copy()
+    for f in names:
+        bones=[f'{f}{i}_{s}' for i in(1,2,3)]; ax=[]
+        for b in bones:
+            m=rest[b].to_3x3(); y=(m@V((0,1,0))).normalized(); ax.append(m.inverted()@y.cross(V((-x,0,0)) if f!='Thumb' else V((-x*.4,0,-.9))).normalized())
+        def chain(a):
+            m=H; parent=f'Hand_{s}'; pts=[]
+            for i,b in enumerate(bones):
+                m=m@rest[parent].inverted()@rest[b]@Q(ax[i],R(a[i])).to_matrix().to_4x4(); parent=b; n=pb[b].bone.length
+                pts.append([ri@(m@V((0,n*k,0))-o) for k in(.35,.7,1)])
+            return pts
+        lim=CURL_MAX.get(f,(82,98,62)); rate=CURL_RATE.get(f,(1,1.15,.8)); a=list((start or {}).get(f,(-16,0,0) if f!='Thumb' else (-10,0,0))); live=[True]*3; step=1.5
+        while a[0]>-34 and min(gap(weapon,q) for seg in chain(a) for q in seg)<FINGER: a[0]-=2
+        while any(live):
+            for i in range(3):
+                if not live[i]: continue
+                t=a[:]; t[i]=min(lim[i],a[i]+step*rate[i])
+                if t[i]==a[i] or min(gap(weapon,q) for seg in chain(t)[i:] for q in seg)<FINGER: live[i]=False
+                else: a=t
+        for i,b in enumerate(bones): pb[b].rotation_quaternion=Q(ax[i],R(a[i]))
+        print('grip',weapon,s,f,[round(q) for q in a])
+    upd()
+def seat(weapon,s,wrist,point,palm):
+    """Slide a hand along its palm normal until the palm rests on the weapon; returns the wrist in weapon space."""
+    x=1 if s=='L' else -1; d,n=V(point).normalized(),V(palm); n=(n-d*n.dot(d)).normalized(); lat=d.cross(n)*x*-1
+    pad=[d*a+n*.0135+lat*b for a in(.030,.045,.060) for b in(-.012,.004,.020)]; w=V(wrist)-n*.10
+    for _ in range(80):
+        g=min(gap(weapon,w+q) for q in pad)
+        if g<.0006: break
+        w+=n*g*.9
+    else: print('palm never touched',weapon,s)
+    return w
+# support hand: wrist near this point (weapon space), pointing this way, palm this way
+CRADLE=dict(point=(-.80,-.60,-.02),palm=(-.12,.0,1))
+SUPPORT={w:dict(CRADLE,at=(.040,y)) for w,y in(('carbine',-.205),('rifle',-.222),('sniper',-.205),('shotgun',-.215),('rocket_launcher',-.170))}
+seats={}
+def reached(weapon,s,want):
+    d=(pb[f'Hand_{s}'].head-want).length
+    if d>.004 and (weapon,s,'far') not in seats: seats[weapon,s,'far']=d; print('out of reach',weapon,s,round(d,3))
+def arms(weapon,reload=0.0,shoulder=None):
+    """Pose both arms on a weapon. `shoulder` (weapon space) relocates the support shoulder for the first-person view."""
+    o,r=gun(); W=lambda p:o+r@V(p); D=lambda v:r@V(v)
+    def place(s,at,point,palm,pole,key=None,**kw):
+        k=(weapon,s)
+        if k not in seats: seats[k]=seat(weapon,s,at,point,palm)
+        hand(s,W(seats[k]),D(point),D(palm),V(pole),**kw); reached(weapon,s,W(seats[k]))
+    four=('Index','Middle','Ring','Pinky')
+    if weapon=='laser_blade':
+        place('R',(-.03,.080,-.052),(.02,-1,-.20),(1,.05,0),(-.75,.35,-.75)); close(weapon,'R',four+('Thumb',))
+        place('L',(.03,.118,-.150),(-.02,-1,-.20),(-1,.05,0),(.8,.25,-.8)); close(weapon,'L',four+('Thumb',))
+        return
+    if weapon=='deagle':
+        place('R',(-.012,.085,-.060),(.05,-1,.18),(1,0,0),(-.75,.35,-.75))
+        finger_curl('R',{'Index':(12,30,18)},(8,8,4)); close(weapon,'R',four[1:])
+        hand('L',W((.052,.070,-.082)),D((-.42,-.92,.12)),D((-.90,.36,.10)),V((.8,.25,-.8)))
         finger_curl('L',{'Index':(45,62,35),'Middle':(48,66,38),'Ring':(50,68,38),'Pinky':(52,70,40)},(6,6,4))
-    else:
-        hand('R',W(-.030,.085,-.055),D(.10,-1,.02),D(1,.08,0),V((-.80,.30,-.70)))
-        finger_curl('R',{'Index':(10,34,20),'Middle':(52,72,40),'Ring':(55,75,42),'Pinky':(58,78,42)},(8,10,6))
-        g=V((.026,-.245,-.040)); m=V((.050,-.050,-.215)); q=g.lerp(m,reload)
-        hand('L',W(*q),D(-.38,-.90,.16).lerp(D(-.5,-.75,.35),reload),D(-.28,.10,.96).lerp(D(-.8,-.1,.5),reload),V((.75,.25,-.95)))
-        finger_curl('L',{'Index':(38,48,26),'Middle':(42,52,28),'Ring':(44,54,30),'Pinky':(46,56,32)},(4,4,2))
+        return
+    if shoulder: c=pb['Clavicle_L']; c.matrix=M.Translation(W(shoulder)-pb['UpperArm_L'].head)@c.matrix; upd()
+    else: turn('Clavicle_L',(0,0,1),-26) # support shoulder reaches forward
+    place('R',(-.030,.085,-.055),(.10,-1,.02),(1,.08,0),(-.80,.30,-.70))
+    finger_curl('R',{'Index':(10,34,20)},(8,10,6)); close(weapon,'R',four[1:])
+    h=SUPPORT[weapon]; k=(weapon,'L')
+    if k not in seats: seats[k]=seat(weapon,'L',(*h['at'],-.03),h['point'],h['palm'])
+    m=V((.050,-.050,-.215)); hand('L',W(seats[k].lerp(m,reload)),D(V(h['point']).lerp(V((-.5,-.75,.35)),reload)),D(V(h['palm']).lerp(V((-.8,-.1,.5)),reload)),V((.75,.25,-.95)))
+    if reload<=0: reached(weapon,'L',W(seats[k])); close(weapon,'L',four+('Thumb',))
+    else: finger_curl('L',{'Index':(38,48,26),'Middle':(42,52,28),'Ring':(44,54,30),'Pinky':(46,56,32)},(4,4,2))
 def turn(b,ax,deg,frame='arm'):
     """Rotate a bone about an armature-space axis."""
     p=pb[b]; h=p.head.copy(); p.matrix=M.Translation(h)@M.Rotation(R(deg),4,V(ax))@M.Translation(-h)@p.matrix; upd()
@@ -127,7 +213,7 @@ def p_armdeath(f):
             finger_curl(s,{k:(22,28,18) for k in('Index','Middle','Ring','Pinky')},(6,6,4))
 clip('idle',range(0,91,15),p_idle,BODY); clip('run',range(0,21),p_run,BODY); clip('crouch',range(0,91,15),p_crouch,BODY); clip('crouchwalk',range(0,29,1),p_cwalk,BODY); clip('death',range(0,31,1),p_death,BODY)
 # arms ride on the chest, so one frame each is enough whatever the legs do
-clip('arms_rifle',(0,1),lambda f:arms('rifle'),ISARM); clip('arms_pistol',(0,1),lambda f:arms('pistol'),ISARM)
+for w in WEAPONS: clip('arms_'+w,(0,1),lambda f:arms(w),ISARM)
 def rl(f):
     k=f/45; s=lambda a,b:max(0,min(1,(k-a)/(b-a))); u=s(.05,.28); d=s(.70,.95); q=u*u*(3-2*u)*(1-d*d*(3-2*d)); arms('rifle',reload=q+.10*math.sin(math.pi*s(.35,.65))*q)
 clip('arms_reload',range(0,46,3),rl,ISARM); clip('arms_death',range(0,31,2),p_armdeath,ISARM)
@@ -141,13 +227,12 @@ mat0=op.data.materials[0]; op.data.materials.clear()
 reset(); rig.name='Operator_Rig'
 bpy.ops.object.select_all(action='DESELECT'); rig.select_set(True); op.select_set(True); bpy.context.view_layer.objects.active=rig
 bpy.ops.export_scene.gltf(filepath=OUT+f'/operator-{TEAM}.glb',export_format='GLB',use_selection=True,export_yup=True,export_animations=True,export_animation_mode='NLA_TRACKS',export_force_sampling=True,export_optimize_animation_size=True,export_def_bones=False,export_materials='NONE',export_skins=True,export_influence_nb=4,export_morph=False,export_rest_position_armature=True)
-# first-person arms: this character's own sleeves and hands, frozen around the grip
+# first-person arms: this character's own sleeves and hands, frozen around the grip; the support arm enters from below the screen
 names={g.index:g.name for g in op.vertex_groups}; fps=[]
 aw=[sum(g.weight for g in v.groups if names[g.group].startswith(('ForeArm','Hand','Index','Middle','Ring','Pinky','Thumb')))+1.0*sum(g.weight for g in v.groups if names[g.group].startswith('UpperArm')) for v in op.data.vertices]
 upw=[sum(g.weight for g in v.groups if names[g.group].startswith(('UpperArm','Clavicle'))) for v in op.data.vertices]
-import bmesh
-for kind in('rifle','pistol'):
-    reset(); arms(kind); dg=bpy.context.evaluated_depsgraph_get(); me=bpy.data.meshes.new_from_object(op.evaluated_get(dg),depsgraph=dg); o0=pb['Weapon'].head.copy()
+for kind in WEAPONS:
+    reset(); arms(kind,shoulder=(.155,.195,-.29)); dg=bpy.context.evaluated_depsgraph_get(); me=bpy.data.meshes.new_from_object(op.evaluated_get(dg),depsgraph=dg); o0=pb['Weapon'].head.copy()
     bm=bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table(); up={v:upw[v.index] for v in bm.verts}; bmesh.ops.delete(bm,geom=[v for v in bm.verts if aw[v.index]<.5],context='VERTS')
     seen=set()
     for v0 in list(bm.verts):
