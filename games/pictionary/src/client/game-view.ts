@@ -1,63 +1,164 @@
 import {Board,type Tool} from './board';
 import {createCanvasLine,STREAM} from './canvas-line';
 import {createEffects} from './effects';
+import {fetchLiveStatus,GptLiveBridge,MockStandInBridge,type LiveStatusInfo} from './live-bridge';
 import {connectRoom,store,type RoomAccess} from './room';
 import {createSound} from './sound';
+import {renderSculpt} from './stage-art';
+import {StageController} from './stage-view';
 import type {Look} from '../shared/shapes';
-import {BOARD,PALETTE,WIDTHS,toUnits,type Drawing,type FeedItem,type GuessResult,type LinkCheck,type PlayerView,type ServerMessage,type Settings,type View} from '../shared/protocol';
+import {BOARD,MAX_TIMER_SECONDS,MIN_TIMER_SECONDS,PALETTE,WIDTHS,toUnits,type Drawing,type FeedItem,type GuessResult,type LinkCheck,type LiveProviderKind,type PlayerView,type ServerMessage,type Settings,type View} from '../shared/protocol';
+import {MODE_META,type DeckMode,type RoundMode} from '../shared/stage';
 
-export interface HostPage{askForVoice?:()=>void;fullscreen?:()=>Promise<void>}
+export interface HostPage{
+ embeddedHost?:boolean;
+ realtimeMetaForwarded?:boolean;
+ askForVoice?:()=>void;
+ fullscreen?:()=>Promise<void>;
+}
+
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 function el(tag:string,cls='',text=''){const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;}
 const TOOLS=['pen','rectangle','ellipse','fill','eraser'] as const;
 const PEN_SEND_MS=33,WHITE='#ffffff';
-const REPLIES:Record<GuessResult,string>={correct:'',close:'So close!',wrong:'',long:'One guess at a time',slow:'Slow down a little',closed:''};
+const REPLIES:Record<GuessResult,string>={correct:'',close:'',wrong:'',long:'One guess at a time',slow:'Slow down a little',closed:''};
+const PROVIDER_LABELS:Record<LiveProviderKind,string>={
+ none:'off',
+ 'mcp-realtime':'MCP Realtime (WebRTC)',
+ 'gpt-live-1.2':'GPT Live 1.2 (live OpenAI)',
+ 'mock-stand-in':'Mock Stand-in (not GPT Live 1.2)',
+};
 
 export function mountGame(access:RoomAccess,page:HostPage={}){
- const embedded=Boolean(page.askForVoice);
- const board=new Board($('board'),()=>notice('Click inside a closed shape to fill it.',2200)),effects=createEffects($<HTMLCanvasElement>('fx'));
- // In a call, the microphone would pick the sounds up.
+ const embedded=Boolean(page.embeddedHost||page.askForVoice);
+ const board=new Board($('board'),()=>notice('Click inside a closed shape to fill it.',2200));
+ const effects=createEffects($<HTMLCanvasElement>('fx'));
  const sound=createSound(store.get('sound')?store.get('sound')==='on':!embedded);
- let view:View|undefined,me='',host=false,shownTurn=-1,shownPhase='',clock=0,video=false,check:LinkCheck|undefined,aiCalled=false,problem='';
+ let view:View|undefined,me='',host=false,shownTurn=-1,shownPhase='',clock=0;
+ let video=false,provider:LiveProviderKind='none',check:LinkCheck|undefined,aiCalled=false,problem='';
  let gallery:Drawing[]=[],hanging=false;
  const pictures=new Map<Drawing,HTMLImageElement>();
  let color:string=PALETTE[0],width:number=WIDTHS[1],tool:Tool='pen';
  let noticeTimer:ReturnType<typeof setTimeout>|undefined,lastTick=0,streamFps=0;
+ let liveStatus:LiveStatusInfo={realAvailable:false,model:'gpt-live-1.2',delegationModel:'gpt-6.3-astra',mockAvailable:true};
+ let gptLive:GptLiveBridge|undefined;
+ let mockStandIn:MockStandInBridge|undefined;
+ let liveStateText='Not connected';
+ let liveMicMuted=false;
+
  $('game').hidden=false;
 
- const room=connectRoom(access,{message:receive,status(status,why){
-  problem=status==='open'?'':status==='waiting'?'Reconnecting…':why||'The connection has ended.';
-  notice(problem,0);
-  if(status==='ended'){
-   const again=el('button','btn slim','Open here');again.onclick=()=>room.retry();$('notice').append(' ',again);
-  }
- }});
+ const room=connectRoom(access,{
+  message:receive,
+  status(status,why){
+   if(status!=='open')stageView.onDisconnect();
+   problem=status==='open'?'':status==='waiting'?'Reconnecting…':why||'The connection has ended.';
+   notice(problem,0);
+   if(status==='ended'){
+    const again=el('button','btn slim','Open here');again.onclick=()=>room.retry();$('notice').append(' ',again);
+   }
+  },
+ });
+ const stageView=new StageController(room.send,notice);
  const line=createCanvasLine(room.send,paintStream);
 
- // -------------------------------------------------------------------------
- // What ChatGPT sees: the drawing, and nothing that would answer the question
- // -------------------------------------------------------------------------
  function paintStream(ctx:CanvasRenderingContext2D){
-  if(view?.phase==='drawing'||view?.phase==='reveal'){board.paint(ctx);return;}
+  if(view&&(view.phase==='drawing'||view.phase==='reveal')){
+   const mode=view.stage?.mode??'draw';
+   if(mode==='draw'){board.paint(ctx);return;}
+   // Hard camera privacy guard: never transmit human Cameo camera frames to an unseated AI viewer!
+   if(mode==='act'&&view.drawerId&&view.drawerId!=='gpt-live'&&!view.settings.aiPlays){
+    ctx.fillStyle='#15282e';ctx.fillRect(0,0,STREAM.width,STREAM.height);
+    ctx.fillStyle='#eef5ef';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.font='700 38px system-ui, sans-serif';
+    ctx.fillText('Human Cameo in progress · Camera hidden (AI unseated)',STREAM.width/2,STREAM.height/2);
+    return;
+   }
+   stageView.paintMode(ctx,view,true,Date.now());
+   return;
+  }
   ctx.fillStyle=WHITE;ctx.fillRect(0,0,STREAM.width,STREAM.height);
   ctx.fillStyle='#231f4f';ctx.textAlign='center';ctx.textBaseline='middle';
   if(check&&!check.passed){ctx.font='700 340px system-ui';ctx.fillText(check.code,STREAM.width/2,STREAM.height/2);}
   else{ctx.font='700 72px system-ui';ctx.fillText('Doodle Duplex',STREAM.width/2,STREAM.height/2);}
  }
 
+ void fetchLiveStatus(access.origin).then(info=>{liveStatus=info;renderLink();});
+
  // -------------------------------------------------------------------------
- // Messages
+ // Built-in GPT Live 1.2 & Zero-Key Mock Stand-in Controls (Host only)
+ // -------------------------------------------------------------------------
+ function stopDirectBridges(){
+  if(gptLive){gptLive.stop();gptLive=undefined;}
+  if(mockStandIn){mockStandIn.stop();mockStandIn=undefined;}
+ }
+
+ async function connectDirectGptLive(){
+  if(!host||!access.hostKey)return;
+  stopDirectBridges();
+  const bridge=gptLive=new GptLiveBridge({
+   origin:access.origin,
+   code:access.code,
+   hostKey:access.hostKey,
+   paintStage:paintStream,
+   onState({connected,provider:nextProvider,status,micMuted}){
+    liveStateText=status;
+    liveMicMuted=micMuted;
+    video=connected||line.connected;
+    provider=connected?nextProvider:(line.connected?'mcp-realtime':'none');
+    room.send({t:'video',connected:video,provider});
+    renderHud();renderLink();
+   },
+   onError(message){notice(message,4500);},
+  });
+  try{
+   await bridge.start();
+   if(view)bridge.syncView(view,stageView.hasVisualEvidence(view,board.empty));
+  }catch(error){
+   bridge.stop();
+   if(gptLive===bridge)gptLive=undefined;
+   notice(error instanceof Error?error.message:String(error),5000);
+   renderLink();
+  }
+ }
+
+ async function connectMockStandIn(){
+  if(!host||!access.hostKey)return;
+  stopDirectBridges();
+  const bridge=mockStandIn=new MockStandInBridge({
+   origin:access.origin,
+   code:access.code,
+   hostKey:access.hostKey,
+   onState({connected,provider:nextProvider,status}){
+    liveStateText=status;
+    video=connected||line.connected;
+    provider=connected?nextProvider:(line.connected?'mcp-realtime':'none');
+    room.send({t:'video',connected:video,provider});
+    renderHud();renderLink();
+   },
+  });
+  await bridge.start();
+  if(view)bridge.syncView(view,stageView.hasVisualEvidence(view,board.empty));
+ }
+
+ window.addEventListener('pagehide',()=>stopDirectBridges());
+
+ // -------------------------------------------------------------------------
+ // Server Messages
  // -------------------------------------------------------------------------
  function receive(m:ServerMessage){
   switch(m.t){
    case 'welcome':
-    me=m.you;host=m.host;video=m.video&&line.connected;check=m.check;gallery=m.gallery;
+    me=m.you;host=m.host;
+    video=m.video&&(line.connected||Boolean(gptLive?.active)||Boolean(mockStandIn?.active));
+    provider=video?m.provider:m.view.aiProvider;
+    check=m.check;gallery=m.gallery;
     shownTurn=m.turn;board.reset(m.shapes);
     $('feed').replaceChildren();m.feed.forEach(item=>addFeed(item));
     $<HTMLInputElement>('join-url').value=m.joinUrl;$('lobby-code').textContent=m.view.code;
     if(m.seat)$<HTMLInputElement>('seat').value=m.seat;
     $<HTMLInputElement>('mcp-url').value=new URL(m.joinUrl).origin+'/mcp';
-    if(host&&line.connected)room.send({t:'video',connected:true});
+    if(host&&(line.connected||gptLive?.active||mockStandIn?.active))room.send({t:'video',connected:true,provider});
     else if(host)page.askForVoice?.();
     setView(m.view);
     break;
@@ -65,6 +166,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    case 'edit':if(m.turn===shownTurn)board.edit(m.diff);break;
    case 'board':if(m.turn===shownTurn)board.reset(m.shapes);break;
    case 'cursor':movePen('human',m.x,m.y);break;
+   case 'clay':stageView.onClay(m.turn,m.pieces);break;
+   case 'gesture':stageView.onGesture(m.turn,m.at,m.frames);break;
+   case 'cam-frame':stageView.onRemoteCamFrame(m.turn,m.jpeg);break;
+   case 'cam-clear':stageView.onCamClear(m.turn);break;
    case 'feed':addFeed(m.item,true);break;
    case 'cmd':
     aiCalled=true;
@@ -80,13 +185,17 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    }
    case 'guess-result':{
     const note=REPLIES[m.result];
-    if(m.result==='close')sound.play('close');else if(m.result==='wrong')sound.play('wrong');
+    if(m.result==='wrong')sound.play('wrong');
     if(note)notice(note);
-    if(m.result==='wrong'||m.result==='close'){const form=$('guess');form.classList.remove('shake');void form.offsetWidth;form.classList.add('shake');}
+    if(m.result==='wrong'){const form=$('guess');form.classList.remove('shake');void form.offsetWidth;form.classList.add('shake');}
     break;
    }
+   case 'lock-result':
+    if(m.ok){sound.play('mark');if(view?.phase==='drawing')notice('Answer locked privately! Scored together at reveal.',2200);}
+    else if(m.reason)notice(m.reason,2400);
+    break;
    case 'drawing':gallery=[...gallery.filter(d=>d.turn!==m.drawing.turn),m.drawing];break;
-   case 'video':video=m.connected;renderHud();renderLink();break;
+   case 'video':video=m.connected;provider=m.provider;renderHud();renderLink();break;
    case 'check':
     if(m.check.passed&&!check?.passed)sound.play('correct');
     check=m.check;renderLink();break;
@@ -98,30 +207,46 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  }
 
  const player=(id?:string)=>view?.players.find(p=>p.id===id);
+ const aiName=()=>player('gpt-live')?.name??(view?.aiProvider==='mock-stand-in'?'Mock Stand-in':'GPT Live 1.2');
  const nameOf=(p?:PlayerView)=>!p?'A player':p.id===me?'You':p.name;
- const drawing=()=>view?.phase==='drawing'&&view.drawerId===me;
+ const currentMode=():RoundMode=>view?.stage?.mode??'draw';
+ const drawing=()=>view?.phase==='drawing'&&currentMode()==='draw'&&view.drawerId===me;
+
+ function clearTransientNotice(){
+  clearTimeout(noticeTimer);
+  const box=$('notice');
+  box.textContent=problem;
+  box.hidden=!problem;
+ }
 
  function setView(next:View){
   clock=next.now-Date.now();
   const before=view;view=next;
+  if(next.aiProvider!=='none')provider=next.aiProvider;
+  stageView.setView(next,me,clock);
   if(next.turn!==shownTurn){
    shownTurn=next.turn;board.reset([]);
    $('shouts').replaceChildren();
+   $<HTMLInputElement>('lock-text').value='';
+   clearTransientNotice();
   }
   const phase=next.phase+next.turn;
   if(phase!==shownPhase){
    shownPhase=phase;
    $('pen').hidden=true;
+   clearTransientNotice();
    if(next.phase==='drawing'&&before){
     if(next.turn===1){gallery=[];$('feed').replaceChildren();}
     sound.play('turn');setTool('pen');pickColor(PALETTE[0]);
     const input=$<HTMLInputElement>('guess-text');input.value='';
-    // A phone would open its keyboard over the canvas.
     if(next.canGuess&&matchMedia('(pointer: fine)').matches)input.focus({preventScroll:true});
    }
    if(next.phase==='reveal'){board.finish();if(before&&!next.reveal!.gains.length)sound.play('reveal');}
    if(next.phase==='finished'&&before){sound.play('finish');effects.confetti(performance.now());}
   }
+  const hasEvidence=stageView.hasVisualEvidence(next,board.empty);
+  gptLive?.syncView(next,hasEvidence);
+  mockStandIn?.syncView(next,hasEvidence);
   render();
  }
 
@@ -130,45 +255,132 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  // -------------------------------------------------------------------------
  function render(){
   if(!view)return;
-  const v=view,ai=v.drawerId==='chatgpt',mine=drawing(),drawer=player(v.drawerId);
+  const v=view,mode=currentMode(),meta=MODE_META[mode];
+  const ai=v.drawerId==='gpt-live',mine=v.phase==='drawing'&&v.drawerId===me,drawer=player(v.drawerId);
+  const drawMode=mode==='draw';
+
   document.body.dataset.phase=v.phase;
-  document.body.dataset.drawer=v.phase==='drawing'?ai?'ai':'human':'';
-  $('lobby').hidden=v.phase!=='lobby';$('results').hidden=v.phase!=='finished';
-  $('round').textContent=v.round&&v.phase!=='finished'?`Round ${v.round} of ${v.settings.rounds}`:`Room ${v.code}`;
-  board.allow(mine);
-  $('tools').hidden=!mine;$('swap').hidden=!mine||!board.empty;
-  $('guess').hidden=!v.canGuess;$('got-it').hidden=!(v.canGuess&&ai&&host);
-  $('host-bar').hidden=!host||v.phase==='lobby'||v.phase==='finished';
-  $('skip').textContent=v.phase==='reveal'?'Next turn':'Skip turn';
+  document.body.dataset.mode=mode;
+  document.body.dataset.drawer=v.phase==='drawing'?(meta.sealed?'sealed':ai?'ai':'human'):'';
 
-  const label=$('prompt-label'),mask=$('mask');
-  if(v.phase==='drawing'){
-   const known=v.word&&!v.mask!.every(c=>c!=='_');
-   label.textContent=mine?'Draw this':v.waitingForAi?'ChatGPT picks up the pen':v.word?ai?'ChatGPT draws':'You got it':`${nameOf(drawer)} ${mine?'draw':'draws'}`;
-   const letters=known?[...v.word!]:v.mask!;
-   mask.setAttribute('aria-label',known?v.word!:letters.map(c=>c==='_'?'blank':c).join(' '));
-   mask.classList.toggle('known',Boolean(known));
-   mask.replaceChildren(...letters.map(c=>el('span',c===' '?'space':c==='_'?'blank':'',c==='_'||c===' '?'':c)));
-  }else{label.textContent='';mask.replaceChildren();}
+  $('lobby').hidden=v.phase!=='lobby';
+  $('results').hidden=v.phase!=='finished';
+  $('board').hidden=!drawMode;
+  $('stage-canvas').hidden=drawMode;
 
-  const banner=$('banner');
-  banner.hidden=v.phase!=='reveal';
-  if(v.reveal){
-   const {word,reason,gains}=v.reveal;
-   const title=el('div','word',word);
-   const why={solved:'Everybody got it',time:'Time is up',skipped:'Skipped',left:'The drawer left','no-ai':'ChatGPT did not pick up the pen'}[reason];
-   banner.replaceChildren(el('small','',`${why}. The word was`),title,
-    ...(gains.length?[el('div','gains',gains.map(g=>`${nameOf(player(g.playerId))} +${g.points}`).join('   '))]:[]));
+  const modeBadge=$('mode-badge');
+  modeBadge.hidden=v.phase==='lobby'||v.phase==='finished';
+  modeBadge.textContent=meta.label;
+  modeBadge.dataset.mode=mode;
+
+  $('round').textContent=v.round&&v.phase!=='finished'?`Turn ${v.turn} · Round ${v.round}/${v.settings.rounds}`:`Room ${v.code}`;
+
+  board.allow(drawing());
+  $('tools').hidden=!drawing();
+  $('swap').hidden=!(mine&&(mode==='draw'||mode==='act'||mode==='sculpt'))||(drawMode&&!board.empty)||(mode==='sculpt'&&Boolean(v.stage?.clay.length));
+
+  const watchingDetective=Boolean(v.phase==='drawing'&&mode==='detective'&&v.stage?.watchUntil&&(Date.now()+clock)<v.stage.watchUntil);
+  $('guess').hidden=!v.canGuess;
+
+  // Sealed answer lock form (Detective post-scene & Wordplay) — hidden on reveal!
+  const sealedActive=v.phase==='drawing'&&meta.sealed;
+  const alreadyLocked=Boolean(v.stage?.locked.includes(me));
+  $('lock-form').hidden=!sealedActive;
+  if(sealedActive){
+   $<HTMLInputElement>('lock-text').disabled=!v.canLock;
+   $<HTMLButtonElement>('lock-submit').disabled=!v.canLock;
+   $('lock-status').textContent=watchingDetective
+    ?'Watch the scene closely — the question and BEFORE / AFTER evidence open when the clip finishes.'
+    :alreadyLocked
+     ?'Answer locked privately! Waiting for everyone else to reveal together.'
+     :'Lock one private answer — no speed bonus or early feedback.';
   }
 
+  $('host-bar').hidden=!host||v.phase==='lobby'||v.phase==='finished';
+  $('skip').textContent=v.phase==='reveal'?'Next round':'Skip turn';
+  const nextSel=$<HTMLSelectElement>('next-mode');
+  const wantedMode=v.nextMode??'auto';
+  if(document.activeElement!==nextSel)nextSel.value=wantedMode;
+  const liveTimer=$<HTMLInputElement>('live-timer-input');
+  if(document.activeElement!==liveTimer)liveTimer.value=String(v.settings.seconds);
+
+  // Prompt / clue header (equal hints: zero hidden letter masks for humans!)
+  const label=$('prompt-label'),mask=$('mask');
+  if(v.phase==='drawing'){
+   if(meta.sealed){
+    if(mode==='wordplay'){
+     // Do not repeat the Wordplay prompt twice — stage card holds the hero prompt!
+     label.textContent='Wordplay · Lock one private answer';
+     mask.className='clue-line';
+     mask.setAttribute('aria-label',v.stage?.clue??'');
+     mask.textContent=`${v.stage?.locked.length??0} of ${v.players.length} seats locked`;
+    }else{
+     label.textContent=watchingDetective?'Detective · Watch the scene':'Detective · Compare BEFORE and AFTER';
+     const clueText=watchingDetective?'Watch closely…':(v.stage?.clue??'');
+     mask.className='clue-line';
+     mask.setAttribute('aria-label',clueText);
+     mask.textContent=clueText;
+    }
+   }else if(v.word){
+    label.textContent=mine
+     ?(mode==='act'?'Act this silently on camera':mode==='sculpt'?'Sculpt this in clay':'Draw this')
+     :ai?`${aiName()} ${meta.verb}`:'You got it!';
+    mask.className='known';
+    mask.setAttribute('aria-label',v.word);
+    mask.textContent=v.word;
+   }else{
+    label.textContent=v.waitingForAi
+     ?`${aiName()} is preparing (${meta.label})`
+     :v.stage?.waitingForCamera
+      ?`${nameOf(drawer)} is setting up their camera`
+      :`${nameOf(drawer)} ${meta.verb} · guess from the stage`;
+    mask.className='clue-line';
+    mask.setAttribute('aria-label','Guess from the shared stage');
+    mask.textContent=v.waitingForPerformer?'Clock starts when ready':'Watch the stage and type your guess';
+   }
+  }else{label.textContent='';mask.className='';mask.replaceChildren();}
+
+  // Reveal banner: for Draw/Cameo/Sculpt show crisp bottom overlay; for Detective/Wordplay full-stage canvas handles reveal!
+  const banner=$('banner');
+  const fullStageSealedReveal=Boolean(v.phase==='reveal'&&v.reveal?.sealed&&(mode==='wordplay'||mode==='detective'));
+  banner.hidden=v.phase!=='reveal'||fullStageSealedReveal;
+  if(v.reveal){
+   const {word,mode:revealMode,reason,gains,sealed}=v.reveal;
+   const title=el('div','word',word);
+   const why={solved:MODE_META[revealMode].sealed?'All seats locked':'Everybody got it',time:'Time is up',skipped:'Skipped',left:'The performer left','no-ai':`${aiName()} did not start in time`}[reason];
+   const nodes:HTMLElement[]=[
+    el('small','',`${MODE_META[revealMode].label} · ${why}. The answer was`),
+    title,
+   ];
+   if(sealed?.length){
+    const list=el('div','sealed-reveal');
+    for(const entry of sealed){
+     const who=entry.playerId===me?'You':entry.name;
+     list.append(el('span',entry.correct?'chip good':'chip',`${who}: “${entry.text}” ${entry.correct?'✓ +300':'✗'}`));
+    }
+    nodes.push(list);
+   }else if(gains.length){
+    nodes.push(el('div','gains',gains.map(g=>`${nameOf(player(g.playerId))} +${g.points}`).join('   ')));
+   }
+   banner.replaceChildren(...nodes);
+  }
+
+  // Scoreboard
   $('players').replaceChildren(...[...v.players].sort((a,b)=>b.score-a.score).map(p=>{
-   const row=el('li',`${p.kind}${p.connected?'':' away'}${p.solved?' solved':''}${p.id===v.drawerId&&v.phase==='drawing'?' drawing':''}`);
-   row.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',p.id===v.drawerId&&v.phase==='drawing'?'draws':p.solved?'got it':p.connected?'':'away'),el('b','',String(p.score)));
+   const performing=p.id===v.drawerId&&v.phase==='drawing';
+   const row=el('li',`${p.kind}${p.connected?'':' away'}${p.solved?' solved':''}${performing?' drawing':''}`);
+   const stateText=performing?meta.verb
+    :p.solved?'got it'
+    :p.locked?'locked'
+    :p.connected?'':'away';
+   row.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',stateText),el('b','',String(p.score)));
    if(host&&p.kind==='human'&&p.id!==me){
     const kick=el('button','kick','×');kick.setAttribute('aria-label',`Remove ${p.name}`);kick.onclick=()=>room.send({t:'kick',id:p.id});row.append(kick);
    }
    return row;
   }));
+
+  stageView.renderControls();
   if(v.phase==='lobby')renderLobby(v);
   if(v.phase==='finished')renderResults(v);
   renderHud();
@@ -178,47 +390,112 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const name=$<HTMLInputElement>('my-name');
   if(document.activeElement!==name)name.value=player(me)?.name??'';
   $('host-settings').hidden=!host;$('link-panel').hidden=!host;$('start').hidden=!host;
-  $<HTMLSelectElement>('set-rounds').value=String(v.settings.rounds);$<HTMLSelectElement>('set-seconds').value=String(v.settings.seconds);
-  $<HTMLInputElement>('set-ai').checked=v.settings.aiPlays;$<HTMLInputElement>('set-hide').checked=v.settings.hideAiWord;
-  $<HTMLInputElement>('set-hide').disabled=!v.settings.aiPlays;
+  $<HTMLSelectElement>('set-deck').value=v.settings.deck;
+  $<HTMLSelectElement>('set-rounds').value=String(v.settings.rounds);
+  $<HTMLInputElement>('set-seconds').value=String(v.settings.seconds);
+  $<HTMLInputElement>('set-ai').checked=v.settings.aiPlays;
+  $<HTMLInputElement>('set-ai').disabled=!(v.aiReady||(v.settings.deck==='wordplay'&&v.aiToolsReady));
+  $<HTMLInputElement>('set-hide').checked=v.settings.hideAiWord;
+  $<HTMLInputElement>('set-hide').disabled=!(v.aiReady&&v.settings.aiPlays);
+
+  // Visible Lobby Roster showing all connected humans + truthful AI readiness (never green without video!)
+  const roster=$('lobby-players');
+  const rows=v.players.map(p=>{
+   const li=el('li',p.kind);
+   const badge=p.kind==='ai'
+    ?(v.aiProvider==='mock-stand-in'?'Mock Stand-in':v.aiVideoReady?'Live AI · Video':'Tools only (no video)')
+    :(p.host?'Host':'Guest');
+   li.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',badge));
+   return li;
+  });
+  if(!v.players.some(p=>p.kind==='ai')){
+   const emptyAi=el('li','ai away');
+   const aiLabel=v.aiToolsReady&&!v.aiVideoReady?'GPT Live 1.2 (tools only — no video)':'AI seat (not connected)';
+   const aiBadge=v.aiToolsReady&&!v.aiVideoReady?'Needs video':'Optional';
+   emptyAi.append(el('i','dot'),el('span','name',aiLabel),el('span','state',aiBadge));
+   rows.push(emptyAi);
+  }
+  roster.replaceChildren(...rows);
+
   const enough=v.players.filter(p=>p.connected).length>1;
   $<HTMLButtonElement>('start').disabled=!enough;
-  $('lobby-wait').textContent=!host?'The host starts the game.':enough?'':'You need a friend, or ChatGPT.';
+  $('lobby-wait').textContent=!host
+   ?'Waiting for the host to start the game.'
+   :enough?'':v.aiToolsReady&&!v.aiVideoReady
+    ?'MCP tools connected, but live stage video (WebRTC) is off. Attach stage video, join Mock Stand-in, or invite a friend.'
+    :'Invite a friend, connect GPT Live 1.2 (with stage video), or join Mock Stand-in (need 2+ ready seats).';
   $('manual').hidden=embedded;
   renderLink();
  }
+
  function renderLink(){
   if(!host)return;
   const step=(id:string,done:boolean,text:string)=>{const li=$(id);li.classList.toggle('done',done);li.querySelector('span')!.textContent=text;};
-  step('step-video',video,video?'The live canvas reaches ChatGPT’s page.':embedded?'Click Attach in the MCP Channels panel at the bottom right.':'Not connected.');
+  const activeProvider=view?.aiProvider??provider;
+  const provLabel=PROVIDER_LABELS[activeProvider];
+  const videoLive=Boolean(view?.aiVideoReady||video);
+  const isMock=activeProvider==='mock-stand-in';
+  step('step-video',videoLive||isMock,
+   videoLive?`Live stage video connected via ${provLabel}.`
+    :isMock?'Deterministic Mock Stand-in seated (not GPT Live 1.2; no video stream).'
+     :view?.aiToolsReady?'Tools connected, but live stage video (WebRTC) is NOT connected yet.'
+      :embedded?'Ready for MCP Realtime host WebRTC stage feed.'
+       :'No AI connected yet — choose GPT Live 1.2, Mock Stand-in, or an MCP Realtime host.');
   const testing=check&&!check.passed;
-  step('step-tools',Boolean(check?.passed)||aiCalled,check?.passed?`ChatGPT read ${check.code} in the video, and its tool call arrived.`
-   :testing?'A number is in the video now. ChatGPT has to read it and call link_check.':aiCalled?'A tool call from ChatGPT arrived.':'Start Voice, then run the link test.');
-  $('ask-video').hidden=video||!embedded;
+  const toolsOk=Boolean(check?.passed||view?.aiToolsReady||aiCalled);
+  step('step-tools',toolsOk,check?.passed?`Verified: read ${check.code} from stage video & called link_check.`
+   :testing?'A number is on the stage video now. Waiting for link_check tool call.':toolsOk?'AI tool call received and validated by server.':'Connect AI or run a link test.');
+
+  const joinReal=$<HTMLButtonElement>('join-gpt-live');
+  const joinMock=$<HTMLButtonElement>('join-mock-live');
+  const endLive=$<HTMLButtonElement>('end-live-call');
+  const muteLive=$<HTMLButtonElement>('mute-live-mic');
+  const liveDirect=Boolean(gptLive?.active||mockStandIn?.active);
+  joinReal.hidden=liveDirect;
+  joinReal.disabled=!liveStatus.realAvailable;
+  joinReal.title=liveStatus.realAvailable?`Connect live ${liveStatus.model} via server-side API key`:'Configure server-side OPENAI_API_KEY or DOODLE_OPENAI_API_KEY to enable live GPT Live 1.2';
+  joinMock.hidden=liveDirect;
+  endLive.hidden=!liveDirect;
+  muteLive.hidden=!gptLive?.active;
+  muteLive.textContent=liveMicMuted?'Unmute mic':'Mute mic';
+  $('live-provider-note').textContent=liveDirect
+   ?liveStateText+(gptLive?.active?' · Mic & speaker auto-mute during scored rounds.':'')
+   :liveStatus.realAvailable
+    ?`Server ready for live ${liveStatus.model} (or use zero-key Mock Stand-in).`
+    :`No server API key configured for ${liveStatus.model}. Use Mock Stand-in or attach an MCP Realtime host.`;
+
+  $('ask-video').hidden=video||!embedded||Boolean(page.realtimeMetaForwarded);
   $<HTMLButtonElement>('link-check').disabled=!video;
  }
+
  function renderResults(v:View){
   const ranks=[...v.players].sort((a,b)=>b.score-a.score),[first,second]=ranks;
   $('winner').textContent=second&&first.score===second.score?'It is a draw!':first.id===me?'You win!':`${first.name} wins!`;
   $('podium').replaceChildren(...ranks.map((p,i)=>{const li=el('li',p.kind);li.append(el('span','place',String(i+1)),el('span','name',nameOf(p)),el('b','',String(p.score)));return li;}));
   $('gallery').replaceChildren(...gallery.map(d=>{
    const card=el('figure',d.by),picture=el('div','picture'),caption=el('figcaption');
-   picture.setAttribute('role','img');picture.setAttribute('aria-label',`${d.word}, drawn by ${d.name}`);
+   picture.setAttribute('role','img');picture.setAttribute('aria-label',`${d.word}, ${MODE_META[d.mode].label} by ${d.name}`);
    const image=pictures.get(d);if(image)picture.append(image);
-   caption.append(el('b','',d.word),el('span','','by '+(d.name===player(me)?.name?'You':d.name)));
+   caption.append(el('b','',d.word),el('span','',`${MODE_META[d.mode].short} · `+(d.name===player(me)?.name?'You':d.name)));
    card.append(picture,caption);return card;
   }));
   void hang();
   $('again').hidden=!host;$('results-wait').textContent=host?'':'The host can start another game.';
  }
 
- /** The board is hidden after the game, so it can draw the pictures of the gallery, one after the other. */
  async function hang(){
   if(hanging)return;
   hanging=true;
   try{
    for(let next;view?.phase==='finished'&&(next=gallery.find(d=>!pictures.has(d)));){
-    const image=await board.picture(next.shapes).catch(()=>null);
+    let image:HTMLImageElement|null=null;
+    if(next.mode==='sculpt'&&next.clay){
+     const c=document.createElement('canvas');c.width=BOARD.width;c.height=BOARD.height;
+     renderSculpt(c.getContext('2d')!,next.clay,18);
+     image=new Image();image.src=c.toDataURL('image/png');
+    }else{
+     image=await board.picture(next.shapes).catch(()=>null);
+    }
     if(!image)return void setTimeout(()=>{if(view?.phase==='finished')void hang();},300);
     pictures.set(next,image);
     const at=gallery.indexOf(next);
@@ -228,13 +505,25 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  }
 
  function renderHud(){
-  $('hud-led').className='led'+(video?' live':'');
-  $('hud-video').textContent=!video?'→ Video (WebRTC): off':host&&line.connected?`→ Video (WebRTC): ${streamFps} fps canvas`:'→ Video (WebRTC): live canvas';
+  const activeProvider=view?.aiProvider??provider;
+  const connected=Boolean(video||activeProvider==='mock-stand-in'||activeProvider==='gpt-live-1.2');
+  $('hud-led').className='led'+(connected?' live':'')+(activeProvider==='mock-stand-in'?' mock':'');
+  const detail=activeProvider==='mock-stand-in'?'AI Seat: Mock Stand-in (not GPT Live 1.2)'
+   :activeProvider==='gpt-live-1.2'?'→ Stage (WebRTC): GPT Live 1.2 (12 fps)'
+   :host&&line.connected?`→ Stage (WebRTC): ${streamFps} fps canvas`
+   :video?'→ Stage (MCP Realtime): connected'
+   :activeProvider==='mcp-realtime'?'→ Stage (WebRTC): off'
+   :'Stage: local play (no AI connected)';
+  $('hud-video').textContent=detail;
+  $('hud-voice').textContent=gptLive?.active
+   ?(view?.phase==='drawing'?'Voice: muted during play':'Voice: banter open')
+   :'';
  }
+
  function logCommand(n:number,name:string,detail:string){
   const log=$('hud-log'),item=el('li');
   item.dataset.n=String(n);
-  const call=name==='submit_guess'||name==='check_spoken_guess'?`${name}(${detail})`:detail?`${name} · ${detail}`:name;
+  const call=name==='submit_guess'?`${name}(${detail})`:detail?`${name} · ${detail}`:name;
   item.append(el('span','cmd',`← WS Cmd #${n}: ${call}`),el('span','ack',''));
   log.prepend(item);
   while(log.children.length>8)log.lastChild!.remove();
@@ -254,7 +543,6 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   shout(item);
   if(item.kind==='correct'){sound.play('correct');effects.confetti(performance.now());}
  }
- /** Guesses also pop up over the canvas, so that a clip shows them. */
  function shout(item:FeedItem){
   const box=$('shouts'),bubble=el('div',`shout ${item.by} ${item.kind}`);
   const who=item.playerId===me?'You':item.name!;
@@ -271,7 +559,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  }
 
  // -------------------------------------------------------------------------
- // Pens
+ // Pens (Draw mode)
  // -------------------------------------------------------------------------
  const pen=$('pen');
  let penAt=0;
@@ -284,7 +572,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   penAt=performance.now();
  }
  function movePen(by:Look['by'],x:number,y:number){placePen(by,x*BOARD.scale+BOARD.offsetX,y*BOARD.scale,player(view?.drawerId)?.name??'');}
- board.onPen=tip=>{placePen('ai',tip.x,tip.y,'ChatGPT');pen.classList.toggle('down',tip.down);effects.pen(tip,performance.now());};
+ board.onPen=tip=>{placePen('ai',tip.x,tip.y,aiName());pen.classList.toggle('down',tip.down);effects.pen(tip,performance.now());};
  board.onMark=()=>sound.play('mark');
 
  let cursorAt=0;
@@ -296,7 +584,11 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const now=performance.now();
   if(now-cursorAt>(event.buttons?PEN_SEND_MS:60)){cursorAt=now;room.send({t:'cursor',x,y});}
  },{capture:true});
- board.onEdit=(diff,end)=>{room.send({t:'edit',diff,...(end?{end}:{})});$('swap').hidden=!board.empty;};
+ board.onEdit=(diff,end)=>{
+  room.send({t:'edit',diff,...(end?{end}:{})});
+  $('swap').hidden=!board.empty;
+  if(end&&view){const has=stageView.hasVisualEvidence(view,board.empty);gptLive?.syncView(view,has);mockStandIn?.syncView(view,has);}
+ };
 
  // -------------------------------------------------------------------------
  // Controls
@@ -313,26 +605,60 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  window.addEventListener('keydown',event=>{
   if(drawing()&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(event.shiftKey)board.redo();else board.undo();}
  });
+
  $('guess').onsubmit=event=>{
   event.preventDefault();
   const input=$<HTMLInputElement>('guess-text'),text=input.value.trim();
-  if(text)room.send({t:'guess',text});
+  if(text&&view)room.send({t:'guess',text,turn:view.turn});
   input.value='';
  };
- $('got-it').onclick=()=>room.send({t:'got-it'});
+ $('lock-form').onsubmit=event=>{
+  event.preventDefault();
+  const input=$<HTMLInputElement>('lock-text'),text=input.value.trim();
+  if(text&&view)room.send({t:'lock',turn:view.turn,text});
+ };
  $('start').onclick=$('again').onclick=()=>room.send({t:'start'});
- $('skip').onclick=()=>room.send({t:'skip'});$('end').onclick=()=>room.send({t:'end'});
- $('ask-video').onclick=()=>page.askForVoice?.();$('link-check').onclick=()=>room.send({t:'link-check'});
+ $<HTMLSelectElement>('next-mode').onchange=e=>{
+  const val=(e.target as HTMLSelectElement).value;
+  room.send({t:'next-mode',mode:val==='auto'?null:val as RoundMode});
+ };
+ $('skip').onclick=()=>{
+  const pick=$<HTMLSelectElement>('next-mode').value;
+  room.send({t:'skip',...(pick&&pick!=='auto'?{mode:pick as RoundMode}:{})});
+ };
+ $('end').onclick=()=>room.send({t:'end'});
+ $('live-timer-apply').onclick=()=>{
+  const val=Number($<HTMLInputElement>('live-timer-input').value);
+  if(Number.isFinite(val))room.send({t:'timer',seconds:Math.max(MIN_TIMER_SECONDS,Math.min(MAX_TIMER_SECONDS,Math.round(val)))});
+ };
+ $('hud-toggle').onclick=()=>{
+  const log=$('hud-log');
+  const open=log.hidden;
+  log.hidden=!open;
+  $('hud-toggle').setAttribute('aria-expanded',String(open));
+  $('hud-toggle').textContent=open?'Hide diagnostics ▴':'Diagnostics ▾';
+ };
+ $('ask-video').onclick=()=>page.askForVoice?.();
+ $('link-check').onclick=()=>room.send({t:'link-check'});
+ $('join-gpt-live').onclick=()=>void connectDirectGptLive();
+ $('join-mock-live').onclick=()=>void connectMockStandIn();
+ $('end-live-call').onclick=()=>stopDirectBridges();
+ $('mute-live-mic').onclick=()=>gptLive?.setMicMuted(!liveMicMuted);
+
  $<HTMLInputElement>('my-name').onchange=event=>{const name=(event.target as HTMLInputElement).value.trim();if(name){store.set('name',name);room.send({t:'name',name});}};
  const set=(settings:Partial<Settings>)=>room.send({t:'settings',settings});
+ $<HTMLSelectElement>('set-deck').onchange=e=>set({deck:(e.target as HTMLSelectElement).value as DeckMode});
  $<HTMLSelectElement>('set-rounds').onchange=e=>set({rounds:Number((e.target as HTMLSelectElement).value)});
- $<HTMLSelectElement>('set-seconds').onchange=e=>set({seconds:Number((e.target as HTMLSelectElement).value)});
+ $<HTMLInputElement>('set-seconds').onchange=e=>{
+  const val=Number((e.target as HTMLInputElement).value);
+  if(Number.isFinite(val))set({seconds:Math.max(MIN_TIMER_SECONDS,Math.min(MAX_TIMER_SECONDS,Math.round(val)))});
+ };
  $<HTMLInputElement>('set-ai').onchange=e=>set({aiPlays:(e.target as HTMLInputElement).checked});
  $<HTMLInputElement>('set-hide').onchange=e=>set({hideAiWord:(e.target as HTMLInputElement).checked});
+
  for(const button of document.querySelectorAll<HTMLElement>('[data-copy]'))button.onclick=async()=>{
   const input=$<HTMLInputElement>(button.dataset.copy!);
   input.select();
-  // Some embedded pages may not use the clipboard. The text is selected then.
   const copied=await navigator.clipboard?.writeText(input.value).then(()=>true,()=>false)??false;
   notice(copied||document.execCommand('copy')?'Copied':'Press Ctrl+C to copy');
  };
@@ -345,23 +671,55 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  }
 
  setInterval(()=>void line.stats().then(stats=>{if(stats){streamFps=stats.fps;renderHud();}}).catch(()=>{}),1000);
- // tldraw removes its editor on a public address without a licence key. Say why the canvas is empty.
- setInterval(()=>{if(board.locked&&!problem){problem='tldraw has closed the canvas: this address needs a tldraw licence key.';notice(problem,0);}},1000);
+ setInterval(()=>{if(board.locked&&!problem&&currentMode()==='draw'){problem='tldraw has closed the canvas: this address needs a tldraw licence key.';notice(problem,0);}},1000);
+
+ let detectiveOpenedTurn=-1;
  function frame(now:number){
-  board.frame(now);effects.frame(now);
+  board.frame(now);effects.frame(now);stageView.frame(now);
   if(!pen.hidden&&now-penAt>(pen.classList.contains('ai')?900:2500))pen.hidden=true;
+
+  const serverNow=Date.now()+clock;
+  if(view?.phase==='drawing'&&view.stage?.mode==='detective'&&view.stage.watchUntil&&serverNow>=view.stage.watchUntil&&detectiveOpenedTurn!==view.turn){
+   detectiveOpenedTurn=view.turn;
+   render();
+   gptLive?.syncView(view,true);
+   mockStandIn?.syncView(view,true);
+  }
+
+  // Separate Detective's 8s watch countdown AND Cameo/AI 45s prep countdown from the scored timer!
   const timer=$('timer');
-  timer.hidden=!(view?.phase==='drawing'&&view.endsAt);
+  const watchingDetective=Boolean(view?.phase==='drawing'&&view.stage?.mode==='detective'&&view.stage.watchUntil&&serverNow<view.stage.watchUntil);
+  const inPrep=Boolean(view?.phase==='drawing'&&view.waitingForPerformer&&view.graceUntil);
+  timer.hidden=!(view?.phase==='drawing'&&(view.endsAt||watchingDetective||inPrep));
   if(!timer.hidden){
-   const left=Math.max(0,view!.endsAt!-Date.now()-clock),seconds=Math.ceil(left/1000);
-   $('timer-ring').style.strokeDashoffset=String(100-100*left/(view!.endsAt!-view!.startedAt!));
-   if($('timer-text').textContent!==String(seconds)){
-    $('timer-text').textContent=String(seconds);timer.classList.toggle('urgent',seconds<=10);
-    if(seconds<=10&&seconds>0&&seconds!==lastTick){lastTick=seconds;sound.play('tick');}
+   if(watchingDetective){
+    const watchLeft=Math.max(0,view!.stage!.watchUntil!-serverNow);
+    const watchSec=Math.ceil(watchLeft/1000);
+    timer.classList.add('watching');
+    timer.classList.remove('urgent');
+    $('timer-ring').style.strokeDashoffset=String(100-100*Math.min(1,watchLeft/8000));
+    $('timer-text').textContent=`${watchSec}s`;
+   }else if(inPrep){
+    const prepLeft=Math.max(0,view!.graceUntil!-serverNow);
+    const prepSec=Math.ceil(prepLeft/1000);
+    timer.classList.add('watching');
+    timer.classList.toggle('urgent',prepSec<=10);
+    $('timer-ring').style.strokeDashoffset=String(100-100*Math.min(1,prepLeft/45_000));
+    $('timer-text').textContent=`${prepSec}s`;
+   }else{
+    timer.classList.remove('watching');
+    const base=view!.stage?.watchUntil??view!.startedAt!;
+    const left=Math.max(0,view!.endsAt!-serverNow),seconds=Math.ceil(left/1000);
+    const span=Math.max(1000,view!.endsAt!-base);
+    $('timer-ring').style.strokeDashoffset=String(100-100*Math.min(1,left/span));
+    if($('timer-text').textContent!==String(seconds)){
+     $('timer-text').textContent=String(seconds);timer.classList.toggle('urgent',seconds<=10);
+     if(seconds<=10&&seconds>0&&seconds!==lastTick){lastTick=seconds;sound.play('tick');}
+    }
    }
   }
   requestAnimationFrame(frame);
  }
  requestAnimationFrame(frame);
- return {board};
+ return {board,stageView};
 }

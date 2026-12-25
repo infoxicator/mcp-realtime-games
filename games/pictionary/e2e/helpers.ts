@@ -40,6 +40,27 @@ export async function joinRoom(page:Page,code:string,name:string){
  await page.click('#home-join');
  await expect(page.locator('#lobby')).toBeVisible();
 }
+/** Opens a live WebRTC receiver via `realtime/open` so the room has genuine stage video connected. */
+export async function attachStageVideo(page:Page){
+ await page.exposeFunction('openStageRtcHelper',async(offer:string)=>rpc('realtime/open',{sourceId:'doodle-stage',profile:'webrtc',offer}));
+ await page.goto('/health');
+ const status=await page.evaluate(async()=>{
+  const peer=new RTCPeerConnection();
+  peer.addTransceiver('video',{direction:'recvonly'});
+  peer.createDataChannel('mcp-realtime');
+  const video=document.createElement('video');video.muted=true;video.autoplay=true;
+  peer.ontrack=({track})=>{video.srcObject=new MediaStream([track]);};
+  Object.assign(window,{__rtcPeer:peer,__rtcVideo:video});
+  document.body.append(video);
+  await peer.setLocalDescription();
+  await new Promise<void>(r=>{setTimeout(r,1200);peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete')r();};});
+  const reply=await (window as any).openStageRtcHelper(peer.localDescription!.sdp);
+  if(reply.error)return reply.error.message as string;
+  await peer.setRemoteDescription({type:'answer',sdp:reply.result.answer});
+  return 'ok';
+ });
+ expect(status).toBe('ok');
+}
 export const secret=(page:Page)=>page.locator('#mask.known').getAttribute('aria-label') as Promise<string>;
 /** What tldraw shows: how much there is, and the exact outlines, to compare two screens. */
 export const ink=(page:Page)=>page.evaluate(()=>{

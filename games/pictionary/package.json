@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A live drawing and guessing game where ChatGPT sees the canvas over WebRTC and plays over MCP and WebSockets.",
+  "description": "Five-mode MCP Realtime party game (Draw, Cameo, Sculpt, Detective, Wordplay) for humans and GPT Live 1.2.",
   "engines": {
     "node": ">=22"
   },
@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
+    "smoke:live": "npm run build && node scripts/live-smoke.mjs",
     "worker:check": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
     "verify": "npm run typecheck && npm test && npm run test:e2e && npm run worker:check"
   },

@@ -1,17 +1,18 @@
 import {describe,expect,it} from 'vitest';
-import {AI_GRACE_MS,AI_ID,Game,REVEAL_MS} from '../worker/game';
+import {AI_GRACE_MS,AI_ID,AI_NAME,Game,MOCK_AI_NAME,PREP_GRACE_MS,REVEAL_MS} from '../worker/game';
 import {brief,HOW_TO_PLAY,sayFor} from '../worker/prompts';
-import {judge,WORDS} from '../worker/words';
+import {judge,judgeExact,WORDS} from '../worker/words';
 
 const T0=1_000_000;
-/** A room with a host and guests. The word is always the first unused one. */
 function room(guests=0,ai=true){
  const game=Game.create('ABCD',ai,()=>0);
- game.join('Ruben',true,'host','th');
+ game.state.settings.rounds=2;
+ game.state.settings.deck='draw';
+ game.join('Alex',true,'host','th');
  for(let i=1;i<=guests;i++)game.join('Guest '+i,false,'g'+i,'t'+i);
  return game;
 }
-const started=(guests=0,ai=true)=>{const game=room(guests,ai);const events=game.start(T0);if(typeof events==='string')throw new Error(events);return game;};
+const started=(guests=0,ai=true)=>{const game=room(guests,ai);const events=game.start(T0,'draw');if(typeof events==='string')throw new Error(events);return game;};
 const word=(game:Game)=>game.state.turn!.answers[0];
 
 describe('guesses',()=>{
@@ -33,32 +34,39 @@ describe('guesses',()=>{
   for(const answers of WORDS)for(const answer of answers)expect(judge(answer,answers),answer).toBe('correct');
   expect(new Set(WORDS.map(([w])=>w)).size).toBe(WORDS.length);
  });
+ it('judges sealed answers strictly without partial credit',()=>{
+  expect(judgeExact('lightning',['lightning'])).toBe('correct');
+  expect(judgeExact('Lightning!',['lightning'])).toBe('correct');
+  expect(judgeExact('lightnin',['lightning'])).toBe('wrong');
+  expect(judgeExact('the coral',['coral','red'])).toBe('correct');
+ });
 });
 
 describe('turns',()=>{
- it('needs two players',()=>{expect(room(0,false).start(T0)).toMatch(/two players/);});
- it('goes from the person to ChatGPT, for every round, and then ends',()=>{
+ it('needs two players',()=>{expect(room(0,false).start(T0)).toMatch(/two connected players/);});
+ it('alternates between human and GPT Live 1.2 for every round, and then ends',()=>{
   const game=started();
   const order:string[]=[];let now=T0;
   while(game.state.phase!=='finished'){
-   order.push(game.state.turn!.drawerId);
-   game.startAiDrawing(now);
+   order.push(game.state.turn!.drawerId!);
+   game.startAiTurn(now);
    game.tick(now+=80_000);expect(game.state.phase).toBe('reveal');
    game.tick(now+=REVEAL_MS);
   }
   expect(order).toEqual(['host',AI_ID,'host',AI_ID]);
  });
- it('starts ChatGPT’s clock when it takes the word, and skips it if it never does',()=>{
+ it('starts AI clock when it claims its prompt, and skips if it never does',()=>{
   const game=started();game.skip(T0);game.skip(T0);
-  expect(game.aiDraws).toBe(true);
+  expect(game.aiPerforms).toBe(true);
   expect(game.view('host',T0)).toMatchObject({waitingForAi:true,canGuess:false});
   expect(game.nextWake(T0)).toBe(T0+AI_GRACE_MS);
   const late=Game.create('ABCD',true);late.state=structuredClone(game.state);
   late.tick(T0+AI_GRACE_MS);expect(late.state.reveal?.reason).toBe('no-ai');
-  expect(game.startAiDrawing(T0+30_000)).toBe(word(game));
+  expect(game.startAiTurn(T0+30_000)?.word).toBe(word(game));
   expect(game.state.turn!.endsAt).toBe(T0+30_000+80_000);
-  // Asking twice does not give more time.
-  game.startAiDrawing(T0+60_000);expect(game.state.turn!.endsAt).toBe(T0+110_000);
+  // Retrying get_my_prompt is idempotent and never resets the clock.
+  expect(game.startAiTurn(T0+60_000)?.fresh).toBe(false);
+  expect(game.state.turn!.endsAt).toBe(T0+110_000);
  });
  it('gives more points for a fast guess, some to the drawer, and ends when all have it',()=>{
   const game=started(1);
@@ -89,22 +97,29 @@ describe('turns',()=>{
   expect(game.swap('host',T0)).toBe(true);expect(word(game)).not.toBe(first);
   expect(game.swap('host',T0)).toBe(false);
  });
- it('gives the points for “Got it!” to the host only',()=>{
-  const game=started(1);game.skip(T0);game.skip(T0);game.skip(T0);game.skip(T0);
-  expect(game.aiDraws).toBe(true);game.startAiDrawing(T0);
-  expect(game.gotIt('g1',T0)).toBeNull();
-  expect(game.gotIt('host',T0)?.points).toBe(550);
-  expect(game.gotIt('host',T0)).toBeNull();
+ it('tracks truthful AI readiness and consistent Mock Stand-in naming',()=>{
+  const game=Game.create('ABCD',false,()=>0,'none');
+  game.join('Alex',true,'host','th');
+  // Disconnected AI cannot satisfy the 2-player start guard
+  expect(game.start(T0)).toMatch(/Connect GPT Live 1\.2|two connected players/);
+  game.setAiSeat(true,'mock-stand-in');
+  expect(game.player(AI_ID)!.name).toBe(MOCK_AI_NAME);
+  expect(game.state.aiProvider).toBe('mock-stand-in');
+  expect(game.join(MOCK_AI_NAME,false,'x','y')!.name).toBe(`${MOCK_AI_NAME} 2`);
+  expect(Array.isArray(game.start(T0,'draw'))).toBe(true);
+  game.setAiSeat(true,'gpt-live-1.2');
+  expect(game.player(AI_ID)!.name).toBe(AI_NAME);
  });
  it('keeps the drawing of a turn that the host ends early',()=>{
   const game=started(),drawn=word(game);
   expect(game.end(T0)).toMatchObject([{type:'reveal',reveal:{word:drawn}},{type:'finished'}]);
  });
- it('nobody can be called ChatGPT',()=>{expect(room().join('chatgpt',false,'x','y')!.name).toBe('chatgpt 2');});
+ it('reserves the AI seat name',()=>{
+  expect(room().join(AI_NAME,false,'x','y')!.name).toBe(`${AI_NAME} 2`);
+ });
 });
 
 describe('the secret word',()=>{
- /** Would this text help somebody who has to guess? */
  const leaks=(value:unknown,game:Game)=>JSON.stringify(value).toLowerCase().includes(word(game).toLowerCase());
  it('goes only to the person who draws, and to those who have it',()=>{
   const game=started(2);
@@ -114,38 +129,45 @@ describe('the secret word',()=>{
   expect(leaks(game.view('g1',T0+1000),game)).toBe(true);
   expect(leaks(game.view('g2',T0+1000),game)).toBe(false);
  });
- it('is hidden from everybody when ChatGPT draws, also from the host',()=>{
+ it('is hidden from everybody when GPT Live draws, including the host',()=>{
   const game=started(1);game.skip(T0);game.skip(T0);game.skip(T0);game.skip(T0);
-  game.startAiDrawing(T0);
+  game.startAiTurn(T0);
   for(const id of ['host','g1',null])expect(leaks(game.view(id,T0),game),String(id)).toBe(false);
-  // A host who wants to see it cannot guess then.
   game.state.settings.hideAiWord=false;
   expect(leaks(game.view('host',T0),game)).toBe(true);
   expect(game.view('host',T0).canGuess).toBe(false);
   expect(game.guess('host',word(game),T0).result).toBe('closed');
   expect(leaks(game.view('g1',T0),game)).toBe(false);
  });
- it('is in no message to ChatGPT before the round is over',()=>{
+ it('is in no message to AI before the round is over',()=>{
   const game=started(1);
   const all=()=>[brief(game,'ABCD-123456'),sayFor({type:'turn'},game),sayFor({type:'nudge'},game),sayFor({type:'hint'},game),sayFor({type:'ai-started'},game)];
   expect(leaks(all(),game)).toBe(false);
   const [reveal]=game.skip(T0);expect(sayFor(reveal,game)!.text).toContain(word(game));
   game.skip(T0);game.skip(T0);game.skip(T0);
-  // These messages show up in the host's chat, so they are secret in this direction too.
-  expect(game.aiDraws).toBe(true);game.startAiDrawing(T0);
+  expect(game.aiPerforms).toBe(true);game.startAiTurn(T0);
   expect(leaks(all(),game)).toBe(false);
-  expect(sayFor({type:'turn'},game)!.text).toContain('start_drawing');
+  expect(sayFor({type:'turn'},game)!.text).toContain('get_my_prompt');
  });
- it('shows some letters late in the round, and never all of them',()=>{
-  const game=started(1),shown=(at:number)=>game.view('g1',T0+at).mask!.filter(c=>/[a-z]/.test(c)).length;
-  expect(shown(0)).toBe(0);expect(shown(31_000)).toBe(0);expect(shown(33_000)).toBe(1);
-  expect(shown(79_999)).toBe(Math.floor(word(game).length*.4));
+ it('gives humans and AI identical public evidence with no human-only letter mask or close hints',()=>{
+  const game=started(1);
+  const view=game.view('g1',T0+75_000);
+  expect('mask' in view).toBe(false);
+  expect(view.word).toBeUndefined();
+  const nearMiss=word(game).slice(0,-1);
+  const res=game.guess('g1',nearMiss,T0+1000);
+  expect(res.result).toBe('wrong'); // no human-only "close" hint advantage
+  expect(game.state.turn!.publicGuesses).toContain(`Guest 1: ${nearMiss}`);
+  expect(PREP_GRACE_MS).toBe(AI_GRACE_MS);
  });
- it('tells ChatGPT how to play without naming a word from the list',()=>{expect(HOW_TO_PLAY).toContain('Only the video can tell you');});
+ it('documents silent play during scored rounds and banter between rounds',()=>{
+  expect(HOW_TO_PLAY).toContain('GPT Live 1.2');
+  expect(HOW_TO_PLAY).toContain('Voice banter is for breaks between rounds');
+ });
 });
 
 describe('nudges',()=>{
- it('asks ChatGPT to look again only when there is something new',()=>{
+ it('asks AI to look again only when there is something new',()=>{
   const game=started();
   const nudged=(at:number)=>game.tick(T0+at).some(e=>e.type==='nudge');
   expect(nudged(20_000)).toBe(false);

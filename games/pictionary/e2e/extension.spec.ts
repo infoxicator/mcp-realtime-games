@@ -51,7 +51,7 @@ async function inChatGPT(widget:()=>Promise<string>,play:(page:Page,opened:Await
  }finally{await browser.close();rmSync(profile,{recursive:true,force:true});}
 }
 /** The page that a deployed server gives to ChatGPT. */
-const served=async()=>(await rpc('resources/read',{uri:'ui://doodle-duplex/room-v2.html'})).result.contents[0].text as string;
+const served=async()=>(await rpc('resources/read',{uri:'ui://doodle-duplex/room-v3.html'})).result.contents[0].text as string;
 /** A development build. On HTTPS, tldraw needs a licence key for the other one. */
 async function development(){
  const dir=mkdtempSync(path.join(tmpdir(),'doodle-build-'));
@@ -104,8 +104,8 @@ test('a game in ChatGPT: attach, see the canvas in Voice, guess in the call, and
   expect(say(await tool('submit_guess',{word,seat}))).toContain('Correct');
   await expect(app.locator('#banner .word')).toHaveText(word);
   await app.locator('#skip').click();
-  await expect.poll(async()=>(await sent()).at(-1),{timeout:20_000}).toContain('Your turn to draw');
-  const {word:secret}=(await tool('start_drawing',{seat})).structuredContent;
+  await expect.poll(async()=>(await sent()).at(-1),{timeout:20_000}).toContain('your turn to perform');
+  const {word:secret}=(await tool('get_my_prompt',{seat})).structuredContent;
   await tool('draw_shape',{seat,kind:'circle',x:500,y:500,r:300,strokeWidth:30});
   await expect(app.locator('#pen.ai svg')).toBeVisible();
   // It can check its own drawing in the video.

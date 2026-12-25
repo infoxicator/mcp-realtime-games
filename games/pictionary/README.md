@@ -1,128 +1,64 @@
-# Doodle Duplex
+# Doodle Duplex (MCP Realtime Five-Mode Party Edition)
 
-Pictionary with ChatGPT as a real player. You draw, and ChatGPT Voice guesses from **live video of the canvas**. Then it takes the pen, and its strokes appear **live on every screen over WebSockets** while people guess. Friends join by a normal web link.
+An original, Cranium-inspired five-mode multiplayer party game built on **Cloudflare Workers + Durable Objects + tldraw + `io.modelcontextprotocol/realtime`** where two or more humans and **GPT Live 1.2** play together as equal seats on one shared scoreboard.
 
-![ChatGPT draws a bicycle, with its glowing pen on the canvas and its commands below](docs/chatgpt-draws.png)
+Invited friends join from any laptop or phone via a normal browser invite link (`/room/ABCD`) with no MCP client required. The host can connect **GPT Live 1.2** either through the reference [`examples/realtime-host`](https://github.com/infoxicator/mcp-ext-realtime/tree/main/examples/realtime-host) MCP Realtime host OR directly via the Worker's server-side GPT Live 1.2 WebRTC bridge (plus a zero-key deterministic **Mock Stand-in** for local development and testing).
 
-The canvas is the [tldraw SDK](https://tldraw.dev). It is an MCP App on Cloudflare Workers and Durable Objects, with the experimental [`io.modelcontextprotocol/realtime`](https://github.com/infoxicator/mcp-ext-realtime) extension.
+## The Five Modes
 
-## Play it on your computer
+One room, one scoreboard, one live-editable timer (`15–180s`, editable mid-turn). The host can queue the next round mode at any time (honored on both automatic reveal advance and manual skip) or choose **Mix all five**. Performers rotate across all connected seats so every player (humans and GPT Live 1.2) gets balanced creative turns from Round 1 with no consecutive repeats. All cards and stage art are original — no general-knowledge trivia.
+
+| Mode | How it plays |
+| --- | --- |
+| **Draw** | Humans draw on a shared tldraw board; GPT Live 1.2 uses the same 14-color palette and 320-mark ink limit via drawing tools (`draw_many`, `draw_stroke`, `draw_shape`, `fill_region`, `undo`, `clear_canvas`). Equal public evidence: no human-only letter hints or shortcuts — guessers see only the rendered drawing and shared guess feed. |
+| **Cameo** | **Camera meets avatar.** On a human's turn (host or remote guest), the clock pauses during an equal 45-second prep window while only the active performer sees an explicit pre-consent disclosure and chooses **Share camera for this act** (video-only, never audio, never recorded, torn down immediately on stop/turn end/disconnect/revocation) or **Start without camera**. On GPT Live 1.2's turn, no human camera is requested; the model privately claims its prompt and choreographs 2–8 bounded full-body poses (`perform_pose_sequence`) on a planted, expressive stage avatar with independent wrist twist, foreground two-handed contact, weight shifts, torso twist, head tilt, gaze, facial expressions (`neutral`, `focused`, `effort`, `strain`, `surprised`, `happy`), and hand grips (`open`, `grip`, `point`, `flat`). Includes an offline **Preview avatar** modal in the lobby rehearsing *Opening a stuck jar* and *Friendly wave*. |
+| **Sculpt** | Humans build matte polymer-clay sculptures on a grounded wooden pottery turntable with up to 18 `ball`, `block`, and `roll` pieces (click-to-select, drag, resize, stretch, depth, color, angle, undo, and preview spin). GPT Live 1.2 gets the exact same bounded clay pieces via `shape_clay`. Guessers and the stage video see the shared rotating turntable view. |
+| **Detective** | Plays an ~8-second illustrated visual mini-mystery (bakery counter with a sneaky cat paw, study desk with a paper airplane swap, or harbor boats with a lighthouse flag), then switches to a shared side-by-side **BEFORE / AFTER** view when the answering timer begins. Questions test object identity and direction (accessible to color-blind players) with zero scene metadata sent to the model. Each seat locks one private answer (`lock_answer`), revealed together on a full-stage scoreboard (`+300`, no speed bonus). |
+| **Wordplay** | Original fill-in-the-blank and unscramble cards. Each seat locks one private answer (`lock_answer`), revealed and scored together on a full-stage celebratory reveal (`+300`, no speed bonus or early correctness feedback). |
+
+## MCP Realtime Architecture
+
+- **Protocol (`io.modelcontextprotocol/realtime`):** Implements `realtime/list`, `realtime/open`, and `realtime/close` for source `doodle-stage` (`profiles: ["webrtc"]`, `media: [{ kind: "video", direction: "server-to-host" }]`, `data: ["app"]`, `stateResource: "doodle://game/state"`).
+- **Tool handoff `_meta`:** `open_doodle_room` returns `_meta["io.modelcontextprotocol/realtime"]` (`{ sourceId: "doodle-stage", params: { room, key } }`) via `withRealtimeReference` plus `_meta.ui.resourceUri` for the MCP App. Verified end-to-end inside `examples/realtime-host` (which forwards `_meta` to `SourceController.follow()` and mounts the sandboxed MCP App with `camera`/`microphone`/`clipboardWrite` permissions).
+- **Stage-only host-owned WebRTC:** Captures only the rendered 1280×720 stage canvas — never surrounding browser UI, controls, private prompts, or guessing input. Camera frames from remote Cameo performers are relayed ephemerally in RAM only (never stored in Durable Object storage, room history, MCP Events, or tool payloads).
+- **Voice discipline:** When connected directly to GPT Live 1.2, host mic and AI speaker stay open for banter between rounds and automatically mute during active scored rounds so there are no AI-only mic hints during play.
+- **Authoritative server rules:** Both human WebSocket actions and scoped AI tools (`get_game_state`, `get_my_prompt`, `submit_guess`, `draw_*`, `perform_pose_sequence`, `shape_clay`, `lock_answer`, `set_timer`) go through the same `DoodleRoom` Durable Object validator with seat, role, turn, bounds, deadline, idempotent `callId` retry protection, and snapshot reconnects.
+- **Explicit GPT Live 1.2 + Zero-Key Mock Stand-in:** Server-side bridge targets `gpt-live-1.2` (`gpt-6.3-astra` tool delegation) explicitly without silent model substitution. Keys stay server-side (`OPENAI_API_KEY` or `DOODLE_OPENAI_API_KEY`). Without a key, **Join Stand-in (Mock)** runs a clearly labeled deterministic mock player through the same server tool validator.
+
+## Development & Verification
 
 ```bash
 npm install
-npm run dev        # http://localhost:8787
+npm run typecheck
+npm test              # 43 Vitest unit tests (all 5 modes, rotation, bounds, secret isolation, timer, GPT Live guard)
+npm run build         # Production single-file Vite bundle
+npm run test:e2e      # Multi-browser Playwright E2E suite (Draw, Cameo, Sculpt, Detective, Wordplay, WebRTC, Mock Stand-in)
+npm run worker:check  # Wrangler dry-run deploy check
 ```
 
-Create a room, and open its link in a second window. ChatGPT is not needed for that.
-
-To play with ChatGPT, follow [docs/CHATGPT.md](docs/CHATGPT.md). ChatGPT needs a public address, so `npm run chatgpt` opens a tunnel.
-
-### The tldraw licence
-
-tldraw is free for development, and **needs a licence key anywhere else**. Without one, a production build on a public HTTPS address closes its canvas after five seconds, inside ChatGPT too. The game then says so. tldraw has a free 100-day trial at [tldraw.dev/pricing](https://tldraw.dev/pricing).
-
-Put the key in `.env.local` before you build. It has to cover each address where the page runs: your own domain, and the address of the App's frame inside ChatGPT.
+### Run inside `examples/realtime-host` (from `infoxicator/mcp-ext-realtime`)
 
 ```bash
-VITE_TLDRAW_LICENSE_KEY=tldraw-…
+# Terminal 1: run Doodle Duplex locally
+npm run dev
+
+# Terminal 2: point realtime-host at http://localhost:8787/mcp
+SERVERS='["http://localhost:8787/mcp"]' pnpm --filter @mcp-realtime/realtime-host start
+
+# Automated Playwright verification against a built realtime-host:
+REALTIME_HOST_DIR=/path/to/mcp-ext-realtime/examples/realtime-host npx playwright test e2e/realtime-host.spec.ts
 ```
 
-## How it works
+### Opt-in Real GPT Live 1.2 Smoke Test (Billable OpenAI Live API)
 
-```text
- ChatGPT Voice                                Cloudflare                       Friends
-┌──────────────────────┐   MCP tools   ┌────────────────────────┐
-│ guesses and strokes  │──────────────►│ Worker /mcp            │
-│                      │               │   │                    │  WebSocket  ┌─────────────┐
-│ sees video ◄───┐     │               │   ▼                    │◄───────────►│ web page    │
-│                │     │   WebSocket   │ Durable Object         │             │ /room/ABCD  │
-│ host's App ────┘     │◄─────────────►│ (rules, words, timers) │             └─────────────┘
-│   WebRTC, in the     │               └────────────────────────┘
-│   same browser       │
-└──────────────────────┘
-```
-
-- **Eyes:** the host's page streams the canvas over WebRTC at 1280×720 and about 15 fps. The Worker only passes on the offer and the answer.
-- **Hands:** each MCP tool call goes to the Durable Object, which checks it and sends it to every browser as a numbered command. The browser answers with an ACK, and the panel under the canvas shows the time between the two.
-- **One tldraw document:** each mark is a native tldraw `draw` or `geo` shape. The person who draws uses tldraw's own tools. The Durable Object keeps the shapes, checks each change with tldraw's validators and the rules of the game, and passes it on. A growing stroke sends only its new points, about 95 bytes at a time.
-- **The video is an export:** tldraw draws in the page, and a video needs pixels. So the host's page exports the shapes to a canvas of its own, which takes about 6 ms. The cursor and the word are not part of it.
-- **Same page twice:** one HTML file is the MCP App and also the public web page.
-
-| Tool | |
-| --- | --- |
-| `open_doodle_room` | Opens a game in the chat |
-| `submit_guess` | Locks in a guess while a person draws |
-| `start_drawing` | Gives ChatGPT its secret word, and starts its clock |
-| `draw_stroke`, `draw_shape`, `fill_region`, `draw_many` | Draws. `draw_many` takes up to 30 marks in one call, which is much faster in a voice call |
-| `undo`, `clear_canvas` | |
-| `check_spoken_guess` | Somebody said a guess out loud. The server compares it, and not the model |
-| `get_game_state`, `link_check` | |
-
-`fill_region` paints the inside of one closed shape. tldraw has shapes and not pixels, so an area between several lines cannot be filled.
-
-**Coordinates.** ChatGPT draws on a square from 0 to 1000 in the middle of the 16:9 board. One unit is as long across as it is down, so circles are round. It can also use the sides, from x = -380 to 1380.
-
-## Built on the realtime proposal
-
-| Part of the [prototype contract](https://github.com/infoxicator/mcp-ext-realtime) | Here |
-| --- | --- |
-| `realtime/list`, `open`, `close` and the errors | Yes. `close` ends the video |
-| The tool result refers to the source in `_meta` | Yes, from `open_doodle_room` |
-| `webrtc` for media, `mcp-realtime` data channel, `app` and `ended` messages | Yes |
-| `stateResource`, and a tool that returns the state | `doodle://game/state` and `get_game_state`, from the same text. The server is stateless, so a host has to read the resource again and cannot subscribe |
-| `observations` | No. The Chrome extension writes them into the video, which makes the canvas smaller |
-| The model acts through tools | Yes. A result says what took effect |
-| Access belongs to an authorized caller, and `authorizedUntil` | No. There is no sign-in. A secret room key opens the canvas, or without a key, being on the host's network |
-
-The socket between the web pages and a room belongs to the game. It is not the proposal's `websocket` profile, which is for a host.
-
-### Why ChatGPT's moves are tool calls
-
-They are tool calls for one step only: from the model to the server. After that, everything travels over WebSockets.
-
-```text
-model ──tool call──► Durable Object ──WebSocket──► every screen ──ACK──► Durable Object
-```
-
-- **The model has no other way out.** ChatGPT Voice gives speech and tool calls. The page and the extension can write to the realtime connection, but the model cannot, and nothing passes its output there.
-- **The proposal asks for it.** Its contract lets the model act only through tools, because an early prototype acted over the connection and the model was told that rejected edits had worked. For light actions, such as a pointer, the question is [still open](https://github.com/infoxicator/mcp-ext-realtime) (question 5).
-- **It costs little here.** `draw_many` sends 30 marks in one call, and the pen draws them while ChatGPT talks.
-
-A host that connects its model to the realtime connection could stream the pen while the model draws. Guesses and turns should stay tools then, because they need an answer.
-
-## Who knows the word
-
-The word leaves the server in only one place, [`Game.view`](worker/game.ts), which asks `knowsWord` first.
-
-- **A person draws:** no tool result, message or error tells ChatGPT the word, its length, the letters shown as hints, or any coordinates. "Close" is left out too. The video shows the drawing and nothing else.
-- **ChatGPT draws:** no browser gets the word before the round is over. A host who turns off **Hide ChatGPT's secret word** sees it, and cannot guess then. ChatGPT itself can show it: if you open the `start_drawing` call in the chat, you see the result.
-- A correct guess is masked for the players who still have to guess.
-- To act as ChatGPT you need the seat code (`ABCD-` and six characters), not only the room code. Friends do not get it.
-
-## Rules
-
-Everybody draws once in each round, people first. A faster guess gives more points, from 100 to 550, and the drawer gets a share. The host's **Got it!** button takes the host's word for it.
-
-## Tests
+Requires an OpenAI API key with `gpt-live-1.2` and `gpt-6.3-astra` access (never echoed or stored in Git):
 
 ```bash
-npm run verify
+LIVE_SMOKE=1 OPENAI_API_KEY=sk-... npm run smoke:live
+# or from a chmod-600 key file:
+LIVE_SMOKE=1 OPENAI_KEY_FILE=/path/to/openai-key npm run smoke:live
 ```
 
-- `test/`: rules, scores, timers, guesses, shapes, what a browser may put on the board, and where the word may be.
-- `e2e/`: Chromium against the real Worker. Several screens with the same strokes, ChatGPT's pen while it moves, a full game, the secret word in everything that each browser receives, and the video as a host receives it.
-- `e2e/extension.spec.ts` runs the real Chrome extension with a stand-in for chatgpt.com, and checks what happens there without a tldraw licence key. It needs the folder: `POLYFILL_DIR=/path/to/chatgpt-channels-polyfill npm run test:e2e`. Without it, these tests are skipped.
+### tldraw Licence Note
 
-No test uses the real ChatGPT. [The checklist](docs/CHATGPT.md#check-it-with-the-real-chatgpt) is for that.
-
-## Deploy
-
-You need a [tldraw licence key](#the-tldraw-licence) for this.
-
-```bash
-npm run build && npx wrangler deploy
-```
-
-If a browser cannot reach the other one directly, set a [Cloudflare TURN key](https://developers.cloudflare.com/realtime/turn/): `npx wrangler secret put CF_TURN_KEY_ID` and `npx wrangler secret put CF_TURN_API_TOKEN`.
-
-Anybody with a room code can join, and codes have four letters. The host can remove a player. `public/tldraw-LICENSE.md` has to stay with the game. `vendor/` has the `realtime` library, which is not on npm.
+Draw mode uses the tldraw SDK. Local development (`localhost`) works without a key; a production build on a public HTTPS domain requires `VITE_TLDRAW_LICENSE_KEY` (otherwise tldraw closes the Draw board after 5 seconds and Doodle Duplex displays an explanation).

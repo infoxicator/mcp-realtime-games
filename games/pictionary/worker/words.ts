@@ -209,3 +209,13 @@ export function judge(guess:string,answers:string[]):'correct'|'close'|'wrong'|'
  }
  return said.length>5?'long':close?'close':'wrong';
 }
+
+/** Exact normalized comparison for sealed Detective and Wordplay answers (no partial-credit / "close" hints). */
+export function judgeExact(guess:string,answers:string[]):'correct'|'wrong'{
+ const said=plain(guess);
+ if(!said)return 'wrong';
+ if(answers.some(answer=>plain(answer)===said))return 'correct';
+ // Allow simple filler like "the coral" or "it is gold" if the remainder matches exactly
+ const stripped=tokens(guess).join(' ');
+ return stripped&&answers.some(answer=>tokens(answer).join(' ')===stripped)?'correct':'wrong';
+}

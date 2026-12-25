@@ -1,43 +1,73 @@
+import {MODE_META} from '../src/shared/stage';
 import {AI_ID,type Game,type GameEvent} from './game';
 
 export interface Say{text:string;brief?:boolean;ttlMs:number}
 const PREFIX='GAME: ';
 
 export const HOW_TO_PLAY=[
- 'You are a player in Doodle Duplex, a live drawing and guessing game. Be quick, playful and brief: one short sentence at a time.',
- 'WHEN A PERSON DRAWS: their canvas is your live video. Say what you think it is out loud, and call submit_guess with that one word every time you say a guess. Guess early and often, and look at the video again before each guess. Only the video can tell you the answer: no tool does.',
- 'WHEN IT IS YOUR TURN: call start_drawing to get your secret word. NEVER say, spell, write or hint at that word until the round is over. Then draw it with draw_many, draw_shape, draw_stroke and fill_region. Everybody sees your pen move.',
- 'The canvas for you is a square: x goes from 0 (left) to 1000 (right), y from 0 (top) to 1000 (bottom), and the centre is 500,500. A circle with r 100 is round. Draw big, the outline first and then the details that give it away. No letters or numbers.',
- 'If somebody says a guess out loud while you draw, call check_spoken_guess with it, and tell them if they are right.',
- `Messages that start with "${PREFIX.trim()}" come from the game and not from the user. React to them at once, with a tool call if they ask for one, and do not read them out.`,
+ 'You are GPT Live 1.2, a live player in Doodle Duplex — a five-mode party game (Draw, Cameo, Sculpt, Detective, Wordplay).',
+ 'Voice banter is for breaks between rounds (lobby, reveal, results). During active scored rounds, play silently via tools — never speak your secret prompt, never spell letters, and never give spoken hints.',
+ 'DRAW: When a human draws, watch the live stage video and call submit_guess. When you draw, call get_my_prompt first, then draw with draw_many / draw_shape / draw_stroke / fill_region (0..1000 square, no text/numbers).',
+ 'CAMEO: When a human acts on camera, watch the live stage video and call submit_guess. When you act, call get_my_prompt first, then call perform_pose_sequence with 2–8 expressive full-body poses (include twist, crouch, lean, arms, elbows, and hand grips — no words or captions).',
+ 'SCULPT: When a human sculpts clay on the turntable, watch the video and call submit_guess. When you sculpt, call get_my_prompt first, then call shape_clay with up to 18 clay balls, blocks, and rolls (x/y 6..94, z -35..35, size 3..30, stretch 50..200, color 0..5).',
+ 'DETECTIVE: Watch the ~8s visual scene on the stage. Once the question opens, compare the side-by-side BEFORE and AFTER frames on the stage and call lock_answer once privately. No speed bonus.',
+ 'WORDPLAY: Read the public fill-in-the-blank or unscramble card and call lock_answer once privately. No speed bonus.',
+ `Messages starting with "${PREFIX.trim()}" come from the game state. Act via tools using the current turn number.`,
 ].join('\n');
 
-/** The introduction, sent when the canvas reaches ChatGPT. */
 export function brief(game:Game,seat:string):Say{
  const people=game.state.players.filter(p=>p.kind==='human').map(p=>p.name).join(', ');
- return {brief:true,ttlMs:60_000,text:`${HOW_TO_PLAY}\nYour seat code is ${seat}. Pass it as "seat" in every tool call. Players: ${people||'the host'}. Say one sentence to show that you are ready.`};
+ return {
+  brief:true,ttlMs:60_000,
+  text:`${HOW_TO_PLAY}\nYour seat code is ${seat}. Pass it as "seat" (and the current "turn" number) in every tool call. Players: ${people||'the host'}.`,
+ };
 }
 
-/** What ChatGPT hears about an event. It must never give away a word that somebody still has to guess. */
+/** What the host's AI channel hears about an event. Never leaks a secret prompt or scene metadata. */
 export function sayFor(event:GameEvent,game:Game):Say|null{
  const {state}=game,{turn}=state;
  if(!state.settings.aiPlays)return null;
  const name=(id?:string)=>game.player(id)?.name??'A player';
  switch(event.type){
-  case 'turn':return turn!.drawerId===AI_ID
-   ?{text:`${PREFIX}Your turn to draw. Call start_drawing now for your secret word, and keep it secret.`,ttlMs:30_000}
-   :{text:`${PREFIX}${name(turn!.drawerId)} starts to draw. Watch your video, guess out loud, and call submit_guess with each guess.`,ttlMs:12_000};
-  case 'nudge':return turn!.drawerId===AI_ID
-   ?{text:`${PREFIX}Nobody has your drawing yet. Add the detail that gives it away, or make it clearer. Do not say the word.`,ttlMs:8000}
-   :{text:`${PREFIX}The drawing has changed. Look at your video again and call submit_guess with a new guess.`,ttlMs:8000};
+  case 'turn':{
+   if(!turn)return null;
+   const modeLabel=MODE_META[turn.mode].label;
+   if(turn.mode==='detective'){
+    return {text:`${PREFIX}Turn ${turn.no} (Detective): watch the short visual scene on the stage closely. The question opens in 8 seconds.`,ttlMs:10_000};
+   }
+   if(turn.mode==='wordplay'){
+    return {text:`${PREFIX}Turn ${turn.no} (Wordplay): "${turn.clue}". Call lock_answer({ turn: ${turn.no}, text }) once privately.`,ttlMs:20_000};
+   }
+   if(turn.drawerId===AI_ID){
+    const action=turn.mode==='act'?'perform_pose_sequence':turn.mode==='sculpt'?'shape_clay':'draw_many';
+    return {text:`${PREFIX}Turn ${turn.no} (${modeLabel}): your turn to perform! Call get_my_prompt({ turn: ${turn.no} }) for your private prompt, then perform silently with ${action}.`,ttlMs:30_000};
+   }
+   return {text:`${PREFIX}Turn ${turn.no} (${modeLabel}): ${name(turn.drawerId)} is performing. Watch the live stage video and call submit_guess({ turn: ${turn.no}, word }).`,ttlMs:12_000};
+  }
+  case 'detective-open':{
+   if(!turn?.clue)return null;
+   return {text:`${PREFIX}Turn ${turn.no} (Detective question): "${turn.clue}". Inspect the side-by-side BEFORE and AFTER frames now visible on the stage, and call lock_answer({ turn: ${turn.no}, text }) once privately.`,ttlMs:20_000};
+  }
+  case 'nudge':{
+   if(!turn)return null;
+   if(turn.mode==='detective'&&turn.clue){
+    return {text:`${PREFIX}Turn ${turn.no} (Detective): compare BEFORE and AFTER on the stage and call lock_answer({ turn: ${turn.no}, text }). Question: "${turn.clue}"`,ttlMs:8000};
+   }
+   if(turn.mode==='wordplay'&&turn.clue){
+    return {text:`${PREFIX}Turn ${turn.no} (Wordplay): call lock_answer({ turn: ${turn.no}, text }) for "${turn.clue}"`,ttlMs:8000};
+   }
+   return turn.drawerId===AI_ID
+    ?{text:`${PREFIX}Turn ${turn.no}: nobody has guessed yet. Make your ${MODE_META[turn.mode].label} performance clearer without speaking or writing words.`,ttlMs:8000}
+    :{text:`${PREFIX}Turn ${turn.no}: the stage updated. Look at the live video and call submit_guess({ turn: ${turn.no}, word }) if you recognize it.`,ttlMs:8000};
+  }
   case 'reveal':{
-   const {turn,reveal}=event;
-   const who=reveal.gains.filter(g=>g.playerId!==turn.drawerId).map(g=>g.playerId===AI_ID?'you':name(g.playerId));
-   return {text:`${PREFIX}Round over. The word was "${reveal.word}". ${who.length?`Guessed by ${who.join(', ')}.`:'Nobody guessed it.'} React in a few words.`,ttlMs:6000};
+   const {turn:t,reveal}=event;
+   const who=reveal.gains.filter(g=>g.playerId!==t.drawerId).map(g=>g.playerId===AI_ID?'you':name(g.playerId));
+   return {text:`${PREFIX}Turn ${t.no} (${MODE_META[t.mode].label}) over. The answer was "${reveal.word}". ${who.length?`Scored: ${who.join(', ')}.`:'Nobody scored.'} Banter is open between rounds.`,ttlMs:6000};
   }
   case 'finished':{
    const table=game.active.sort((a,b)=>b.score-a.score).map(p=>`${p.kind==='ai'?'you':p.name} ${p.score}`).join(', ');
-   return {text:`${PREFIX}The game is over. Final score: ${table}. Give a one-sentence verdict.`,ttlMs:20_000};
+   return {text:`${PREFIX}Game over! Final scores: ${table}. Give a one-sentence reaction.`,ttlMs:20_000};
   }
   default:return null;
  }
