@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "crewline",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-13",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/room/*", "/api/*", "/mcp", "/health"]
+  },
+  "durable_objects": { "bindings": [{ "name": "SHIPS", "class_name": "Ship" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ship"] }],
+  "ratelimits": [{ "name": "ROOM_CREATION", "namespace_id": "1794564701", "simple": { "limit": 20, "period": 60 } }],
+  "observability": { "enabled": true, "head_sampling_rate": 0.1 }
+}
