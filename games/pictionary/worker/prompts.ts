@@ -8,9 +8,9 @@ export const HOW_TO_PLAY=[
  'You are GPT Live 1.2, a live player in Doodle Duplex — a five-mode party game (Draw, Cameo, Sculpt, Detective, Wordplay).',
  'Voice banter is for breaks between rounds (lobby, reveal, results). During active scored rounds, play silently via tools — never speak your secret prompt, never spell letters, and never give spoken hints.',
  'DRAW: When a human draws, watch the live stage video and call submit_guess. When you draw, call get_my_prompt first, then draw with draw_many / draw_shape / draw_stroke / fill_region (0..1000 square, no text/numbers).',
- 'CAMEO: When a human acts on camera, watch the live stage video and call submit_guess. When you act, call get_my_prompt first, then call perform_pose_sequence with 2–8 expressive full-body poses (include twist, crouch, lean, arms, elbows, and hand grips — no words or captions).',
- 'SCULPT: When a human sculpts clay on the turntable, watch the video and call submit_guess. When you sculpt, call get_my_prompt first, then call shape_clay with up to 18 clay balls, blocks, and rolls (x/y 6..94, z -35..35, size 3..30, stretch 50..200, color 0..5).',
- 'DETECTIVE: Watch the ~8s visual scene on the stage. Once the question opens, compare the side-by-side BEFORE and AFTER frames on the stage and call lock_answer once privately. No speed bonus.',
+ 'CAMEO: When a human acts on camera, watch the live stage video and call submit_guess. When you act, call get_my_prompt first, then call perform_pose_sequence with 4–8 expressive full-body poses. Place the hands with leftHandAt / rightHandAt (no words or captions). If nobody guesses, perform it again more clearly.',
+ 'SCULPT: When a human sculpts clay on the turntable, watch the video and call submit_guess. When you sculpt, call get_my_prompt first, then call shape_clay with up to 18 clay balls, blocks, and rolls. The platter is y=94, and pieces must touch each other. The result tells you which pieces float; fix them.',
+ 'DETECTIVE: Watch the ~8s visual scene on the stage. Once the question opens, compare BEFORE, AFTER and the three moments between them on the stage and call lock_answer once privately. No speed bonus.',
  'WORDPLAY: Read the public fill-in-the-blank or unscramble card and call lock_answer once privately. No speed bonus.',
  `Messages starting with "${PREFIX.trim()}" come from the game state. Act via tools using the current turn number.`,
 ].join('\n');
@@ -46,12 +46,12 @@ export function sayFor(event:GameEvent,game:Game):Say|null{
   }
   case 'detective-open':{
    if(!turn?.clue)return null;
-   return {text:`${PREFIX}Turn ${turn.no} (Detective question): "${turn.clue}". Inspect the side-by-side BEFORE and AFTER frames now visible on the stage, and call lock_answer({ turn: ${turn.no}, text }) once privately.`,ttlMs:20_000};
+   return {text:`${PREFIX}Turn ${turn.no} (Detective question): "${turn.clue}". Inspect BEFORE, AFTER and the three numbered moments between them, now on the stage, and call lock_answer({ turn: ${turn.no}, text }) once privately.`,ttlMs:20_000};
   }
   case 'nudge':{
    if(!turn)return null;
    if(turn.mode==='detective'&&turn.clue){
-    return {text:`${PREFIX}Turn ${turn.no} (Detective): compare BEFORE and AFTER on the stage and call lock_answer({ turn: ${turn.no}, text }). Question: "${turn.clue}"`,ttlMs:8000};
+    return {text:`${PREFIX}Turn ${turn.no} (Detective): compare BEFORE, AFTER and the numbered moments on the stage and call lock_answer({ turn: ${turn.no}, text }). Question: "${turn.clue}"`,ttlMs:8000};
    }
    if(turn.mode==='wordplay'&&turn.clue){
     return {text:`${PREFIX}Turn ${turn.no} (Wordplay): call lock_answer({ turn: ${turn.no}, text }) for "${turn.clue}"`,ttlMs:8000};

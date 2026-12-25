@@ -5,7 +5,7 @@ test('AI guesses what a person draws, gets zero leaks, and handles retried calls
  const host=await open(browser),rtc=await open(browser),{seat}=await hostRoom(host.page,'Alex');
  const lobby=await tool('get_game_state',{seat});
  expect(lobby.structuredContent.phase).toBe('lobby');
- await host.page.selectOption('#set-deck','draw');
+ await host.page.click('[data-deck=draw]');
  // Truthful P0 readiness: tools alone do NOT enable a visual game or light up live stage video!
  await expect(host.page.locator('#step-video')).not.toHaveClass(/done/);
  await expect(host.page.locator('#start')).toBeDisabled();
@@ -59,7 +59,7 @@ test('AI draws live on every screen with cyan pen, and its word stays secret',as
  await attachStageVideo(rtc.page);
  await expect(host.page.locator('#step-video')).toHaveClass(/done/);
  await tool('get_game_state',{seat});
- await host.page.selectOption('#set-deck','draw');
+ await host.page.click('[data-deck=draw]');
  await host.page.click('#start');await until(host.page,'ai');
  await expect(guest.page.locator('#prompt-label')).toContainText('GPT Live 1.2 is preparing');
  expect(say(await tool('draw_shape',{seat,kind:'circle',x:500,y:500,r:50}))).toContain('get_my_prompt');

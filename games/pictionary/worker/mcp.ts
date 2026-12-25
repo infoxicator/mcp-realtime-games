@@ -4,12 +4,12 @@ import {REALTIME_EXTENSION_ID,REALTIME_METHODS,RealtimeCloseParamsSchema,Realtim
  RealtimeOpenParamsSchema,RealtimeOpenResultSchema,withRealtimeReference,type IceServer,type RealtimeSource} from '@mcp-realtime/ext-realtime/protocol';
 import {z} from 'zod';
 import {MAX_TIMER_SECONDS,MIN_TIMER_SECONDS} from '../src/shared/protocol';
-import {CLAY_LIMIT,CLAY_SHAPES,FACE_EXPRESSIONS,HAND_POSES,MAX_ACT_FRAMES,MAX_FRAME_MS,MIN_ACT_FRAMES,MIN_FRAME_MS} from '../src/shared/stage';
+import {CLAY_GUIDE,CLAY_LIMIT,CLAY_SHAPES,FACE_EXPRESSIONS,HAND_BOUNDS,HAND_POSES,MAX_ACT_FRAMES,MAX_FRAME_MS,MIN_ACT_FRAMES,MIN_FRAME_MS,POSE_GUIDE} from '../src/shared/stage';
 import {SHAPES} from './drawing';
 import {HOW_TO_PLAY} from './prompts';
 import type {AiCall,AiReply,DrawItem} from './room';
 
-const WIDGET_VERSION=3;
+const WIDGET_VERSION=4;
 export const WIDGET_URI=`ui://doodle-duplex/room-v${WIDGET_VERSION}.html`;
 /** Phase, mode, turn, timer, public clue (when open) and scores. Zero secrets, zero stroke vectors, zero scene metadata. */
 const STATE_URI='doodle://game/state';
@@ -88,7 +88,11 @@ const strokeFields={points:z.array(point).min(2).max(200),color:color.default('b
 const shapeFields={...shape.shape,color:color.default('black'),strokeWidth:width.default(10),fill:color.optional()};
 const fillFields={x:across,y:down,color};
 
+const handPlace=z.object({x:z.number().min(HAND_BOUNDS.x[0]).max(HAND_BOUNDS.x[1]),y:z.number().min(HAND_BOUNDS.y[0]).max(HAND_BOUNDS.y[1])});
 const poseSchema=z.object({
+ leftHandAt:handPlace.optional(),
+ rightHandAt:handPlace.optional(),
+ lift:z.number().min(0).max(40).optional(),
  x:z.number().min(20).max(80).optional(),
  crouch:z.number().min(0).max(75).optional(),
  lean:z.number().min(-35).max(35).optional(),
@@ -98,8 +102,8 @@ const poseSchema=z.object({
  expression:z.enum(FACE_EXPRESSIONS).optional(),
  leftArm:z.number().min(-170).max(170).optional(),
  rightArm:z.number().min(-170).max(170).optional(),
- leftElbow:z.number().min(-150).max(150).optional(),
- rightElbow:z.number().min(-150).max(150).optional(),
+ leftElbow:z.number().min(-165).max(165).optional(),
+ rightElbow:z.number().min(-165).max(165).optional(),
  leftWrist:z.number().min(-90).max(90).optional(),
  rightWrist:z.number().min(-90).max(90).optional(),
  leftHand:z.enum(HAND_POSES).optional(),
@@ -181,14 +185,14 @@ export function createDoodleMcp(gateway:Gateway){
 
  server.registerTool('lock_answer',{
   title:'Lock private answer',
-  description:'Lock your one private answer in Detective (after the BEFORE/AFTER question opens) or Wordplay. Scored together at reveal with no speed bonus.',
+  description:'Lock your one private answer in Detective (after the question opens) or Wordplay. Scored together at reveal with no speed bonus.',
   inputSchema:z.object({text:z.string().min(1).max(100),turn,seat,callId}),
   annotations:write,
  },({text,turn,seat,callId},extra)=>act(seat,extra,{tool:'lock_answer',text,turn,callId}));
 
  server.registerTool('perform_pose_sequence',{
   title:'Perform Cameo pose sequence',
-  description:`Choreograph ${MIN_ACT_FRAMES}–${MAX_ACT_FRAMES} bounded full-body poses for your Cameo avatar (total <= 8500 ms). Use twist, crouch, lean, headTilt, arms, elbows, legs, and hand grips (open/grip/point/flat). No words or captions.`,
+  description:`Choreograph ${MIN_ACT_FRAMES}–${MAX_ACT_FRAMES} bounded full-body poses for your Cameo avatar (total <= 8500 ms). ${POSE_GUIDE} No words or captions.`,
   inputSchema:z.object({
    frames:z.array(z.object({ms:z.number().int().min(MIN_FRAME_MS).max(MAX_FRAME_MS),pose:poseSchema})).min(MIN_ACT_FRAMES).max(MAX_ACT_FRAMES),
    turn,seat,callId,
@@ -198,7 +202,7 @@ export function createDoodleMcp(gateway:Gateway){
 
  server.registerTool('shape_clay',{
   title:'Shape clay on turntable',
-  description:`Place, stretch, color, and turn up to ${CLAY_LIMIT} clay balls, blocks, and rolls on the shared Sculpt turntable.`,
+  description:`Place, stretch, color, and turn up to ${CLAY_LIMIT} clay balls, blocks, and rolls on the shared Sculpt turntable. ${CLAY_GUIDE}`,
   inputSchema:z.object({pieces:z.array(clayPieceSchema).max(CLAY_LIMIT),turn,seat,callId}),
   annotations:write,
  },({pieces,turn,seat,callId},extra)=>act(seat,extra,{tool:'shape_clay',pieces,turn,callId}));

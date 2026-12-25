@@ -19,11 +19,18 @@
  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path style="opacity:var(--on,0)" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path style="opacity:calc(1 - var(--on,0))" d="M17 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-mix" viewBox="0 0 24 24"><path d="M3 7h3.5c5 0 5.5 10 10.5 10H21M3 17h3.5c1.7 0 2.9-1.2 3.9-2.7M13.6 9.7C14.6 8.2 15.5 7 17 7h4M18 3.5L21.5 7 18 10.5M18 13.5l3.5 3.5-3.5 3.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-draw" viewBox="0 0 24 24"><path d="M3 21l1.4-5.6L16.2 3.6a2 2 0 0 1 2.8 0l1.4 1.4a2 2 0 0 1 0 2.8L8.6 19.6z" fill="currentColor"/></symbol>
+ <symbol id="i-act" viewBox="0 0 24 24"><circle cx="11" cy="4.5" r="3" fill="currentColor"/><path d="M4 12l4.5-1.5h5L20 4.5M11 10.5V15l-4.5 6.5M11 15l5 6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i-sculpt" viewBox="0 0 24 24"><circle cx="12" cy="6.5" r="4.5" fill="currentColor"/><rect x="5" y="11.5" width="14" height="7" rx="2.5" fill="currentColor"/><path d="M2.5 21.5h19" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+ <symbol id="i-detective" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M15 15l6 6" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></symbol>
+ <symbol id="i-wordplay" viewBox="0 0 24 24"><path d="M4.5 3h15A1.5 1.5 0 0 1 21 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3zm5.9 4L7 17h2.5l.6-2h3.7l.6 2H17L13.6 7zm1.6 2.8l1.1 3.4h-2.3z" fill="currentColor" fill-rule="evenodd"/></symbol>
 </svg>
 
 <main id="home" hidden>
  <h1 class="logo">Doodle <span>Duplex</span></h1>
- <p class="lead">Five-mode party game — Draw, Cameo, Sculpt, Detective, and Wordplay — with friends and GPT Live 1.2.</p>
+ <p class="lead">Draw it, act it, sculpt it, spot it, solve it. A party game for your friends and an AI at the same table.</p>
+ <ul class="modes" aria-label="Game modes"><li data-mode="draw"><svg><use href="#i-draw"/></svg>Draw</li><li data-mode="act"><svg><use href="#i-act"/></svg>Cameo</li><li data-mode="sculpt"><svg><use href="#i-sculpt"/></svg>Sculpt</li><li data-mode="detective"><svg><use href="#i-detective"/></svg>Detective</li><li data-mode="wordplay"><svg><use href="#i-wordplay"/></svg>Wordplay</li></ul>
  <form id="home-form" class="card">
   <label>Your name<input id="home-name" maxlength="18" autocomplete="nickname" required></label>
   <button class="btn primary" id="home-create" type="submit">Create a room</button>
@@ -53,6 +60,7 @@
   <canvas id="fx" width="1280" height="720" aria-hidden="true"></canvas>
   <div id="pen" class="pen" hidden aria-hidden="true"><svg><use href="#i-pen"/></svg><b></b></div>
   <div id="shouts" aria-hidden="true"></div>
+  <div id="intro" aria-hidden="true" hidden><svg><use id="intro-icon"/></svg><b id="intro-mode"></b><span id="intro-who"></span><small id="intro-rule"></small></div>
   <div id="banner" role="status" hidden></div>
   <div id="notice" role="status" hidden></div>
  </section>
@@ -98,17 +106,21 @@
     <button class="btn slim" type="button" id="clay-spin" aria-pressed="false">Preview spin</button>
     <button class="btn slim" type="button" id="clay-clear">Clear</button>
    </div>
+   <div class="sculpt-row">
+    <div class="swatches clay" id="clay-color" role="group" aria-label="Clay colour"></div>
+    <span id="clay-hint" class="muted-note">Pick a colour and add a piece. Drag pieces on the stage. The platter turns for everybody.</span>
+   </div>
    <div id="sculpt-edit" class="sculpt-row" hidden>
     <label class="inline-field">Piece <select id="clay-piece"></select></label>
-    <label class="inline-field">Color <select id="clay-color"></select></label>
-    <label class="inline-field">Size <input id="clay-size" type="range" min="3" max="30" value="12"></label>
+        <label class="inline-field">Size <input id="clay-size" type="range" min="3" max="30" value="12"></label>
     <label class="inline-field">Stretch <input id="clay-stretch" type="range" min="50" max="200" value="100"></label>
     <label class="inline-field">Depth <input id="clay-z" type="range" min="-35" max="35" value="0"></label>
     <label class="inline-field">Turn <input id="clay-angle" type="range" min="-180" max="180" value="0"></label>
+    <button class="btn slim cyan" type="button" id="clay-drop" hidden>Drop down</button>
     <button class="btn slim" type="button" id="clay-remove">Remove</button>
    </div>
   </div>
-  <p id="sculpt-viewer-note" class="muted-note" hidden>Shared turntable view — drag disabled while guessing.</p>
+  <p id="sculpt-viewer-note" class="muted-note" hidden>The platter turns, so you see it from every side.</p>
  </section>
 
  <form id="guess" hidden>
@@ -140,7 +152,7 @@
     <button class="btn slim" id="skip" type="button">Skip turn</button>
    </div>
    <div class="host-row">
-    <label class="timer-edit">Timer (s)<input id="live-timer-input" type="number" min="15" max="180" step="5" value="80"></label>
+    <label class="timer-edit"><span>Turn time</span><input id="live-timer-input" aria-label="Seconds per turn" type="number" min="15" max="180" step="5" value="80"><span>s</span></label>
     <button class="btn slim" id="live-timer-apply" type="button">Set</button>
     <button class="btn slim" id="end" type="button">End</button>
    </div>
@@ -150,54 +162,59 @@
  <section id="lobby" class="sheet" hidden>
   <div class="cols">
    <div>
-    <h2>Room <span id="lobby-code"></span></h2>
-    <p>Friends open this link on any phone or laptop — no MCP client required.</p>
+    <div class="ticket">
+     <div><h2>Room code</h2><div id="lobby-code"></div><p>Friends join on any phone or laptop. Nothing to install.</p></div>
+     <div id="qr" role="img" aria-label="QR code of the invitation link" hidden></div>
+    </div>
     <div class="copy"><input id="join-url" readonly aria-label="Invitation link"><button class="btn" data-copy="join-url">Copy link</button></div>
-    <label class="field">Your name<input id="my-name" maxlength="18" autocomplete="nickname"></label>
     <div class="roster-box">
-     <h3>Seated Players</h3>
+     <h3>At the table</h3>
      <ol id="lobby-players" aria-label="Seated players"></ol>
     </div>
-    <div id="host-settings">
-     <label class="field">Deck mode
-      <select id="set-deck">
-       <option value="mix">Mix all five</option>
-       <option value="draw">Draw only</option>
-       <option value="act">Cameo only</option>
-       <option value="sculpt">Sculpt only</option>
-       <option value="detective">Detective only</option>
-       <option value="wordplay">Wordplay only</option>
-      </select>
-     </label>
-     <label class="field">Rounds<select id="set-rounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
-     <label class="field">Turn seconds<input id="set-seconds" type="number" min="15" max="180" step="5" value="80"></label>
-     <label class="check"><input type="checkbox" id="set-ai"> Seat connected AI in turns</label>
-     <label class="check"><input type="checkbox" id="set-hide"> Hide AI’s secret prompt from me</label>
-    </div>
-    <div class="link-acts">
-     <button class="btn slim" type="button" data-preview-avatar>Preview Cameo avatar (offline)</button>
-    </div>
+    <label class="field">Your name<input id="my-name" maxlength="18" autocomplete="nickname"></label>
    </div>
-   <div id="link-panel">
-    <h2>GPT Live 1.2 &amp; MCP Realtime</h2>
-    <ol class="steps">
-     <li id="step-video"><b>AI seat &amp; stage link</b><span></span></li>
-     <li id="step-tools"><b>Scoped game tools</b><span></span></li>
-    </ol>
-    <p id="live-provider-note" class="muted-note"></p>
-    <div class="link-acts">
-     <button class="btn cyan slim" type="button" id="join-gpt-live">Join GPT Live 1.2</button>
-     <button class="btn slim" type="button" id="join-mock-live">Join Mock Stand-in</button>
-     <button class="btn slim" type="button" id="mute-live-mic" hidden>Mute mic</button>
-     <button class="btn danger slim" type="button" id="end-live-call" hidden>End AI call</button>
-     <button class="btn slim" type="button" id="ask-video" hidden>Ask to connect again</button>
-     <button class="btn slim" type="button" id="link-check">Run link test</button>
+   <div>
+    <h2 id="deck-title">What shall we play?</h2>
+    <div id="deck" role="group" aria-labelledby="deck-title">
+     <button type="button" data-deck="mix" aria-pressed="false"><svg><use href="#i-mix"/></svg><b>Mix</b><span>All five, in turn</span></button>
+     <button type="button" data-deck="draw" aria-pressed="false"><svg><use href="#i-draw"/></svg><b>Draw</b><span>One draws, all guess</span></button>
+     <button type="button" data-deck="act" aria-pressed="false"><svg><use href="#i-act"/></svg><b>Cameo</b><span>Act it out on camera</span></button>
+     <button type="button" data-deck="sculpt" aria-pressed="false"><svg><use href="#i-sculpt"/></svg><b>Sculpt</b><span>Build it in clay</span></button>
+     <button type="button" data-deck="detective" aria-pressed="false"><svg><use href="#i-detective"/></svg><b>Detective</b><span>Watch, then answer</span></button>
+     <button type="button" data-deck="wordplay" aria-pressed="false"><svg><use href="#i-wordplay"/></svg><b>Wordplay</b><span>Letters and riddles</span></button>
     </div>
-    <details id="manual"><summary>Connect via MCP Realtime Host</summary>
-     <p>Point <code>examples/realtime-host</code> (from <code>mcp-ext-realtime</code>) at this MCP URL, or pass the seat code to your MCP client.</p>
-     <div class="copy"><input id="mcp-url" readonly aria-label="MCP address"><button class="btn slim" data-copy="mcp-url">Copy</button></div>
-     <div class="copy"><input id="seat" readonly aria-label="AI seat code"><button class="btn slim" data-copy="seat">Copy</button></div>
-    </details>
+    <div id="host-settings">
+     <div class="pair">
+      <label class="field">Rounds<select id="set-rounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label class="field">Seconds a turn<input id="set-seconds" type="number" min="15" max="180" step="5" value="80"></label>
+     </div>
+    </div>
+    <div id="link-panel">
+     <h3>Play with an AI</h3>
+     <p id="live-provider-note" class="muted-note"></p>
+     <div class="link-acts">
+      <button class="btn cyan slim" type="button" id="join-gpt-live">Join GPT Live 1.2</button>
+      <button class="btn slim" type="button" id="join-mock-live">Join Mock Stand-in</button>
+      <button class="btn slim" type="button" id="mute-live-mic" hidden>Mute mic</button>
+      <button class="btn danger slim" type="button" id="end-live-call" hidden>End AI call</button>
+      <button class="btn slim" type="button" id="ask-video" hidden>Ask to connect again</button>
+      <button class="btn slim" type="button" data-preview-avatar>See the AI act</button>
+     </div>
+     <label class="check"><input type="checkbox" id="set-ai"> The AI takes turns too</label>
+     <label class="check"><input type="checkbox" id="set-hide"> Hide the AI’s secret prompt from me</label>
+     <details id="link-details"><summary>Connection details</summary>
+      <ol class="steps">
+       <li id="step-video"><b>AI seat and stage video</b><span></span></li>
+       <li id="step-tools"><b>Game tools</b><span></span></li>
+      </ol>
+      <button class="btn slim" type="button" id="link-check">Run link test</button>
+      <div id="manual">
+       <p>To use an MCP Realtime host, give it this MCP address and seat code. <code>examples/realtime-host</code> in <code>mcp-ext-realtime</code> is one.</p>
+       <div class="copy"><input id="mcp-url" readonly aria-label="MCP address"><button class="btn slim" data-copy="mcp-url">Copy</button></div>
+       <div class="copy"><input id="seat" readonly aria-label="AI seat code"><button class="btn slim" data-copy="seat">Copy</button></div>
+      </div>
+     </details>
+    </div>
    </div>
   </div>
   <div class="go"><button class="btn primary big" id="start">Start game</button><p id="lobby-wait"></p></div>
@@ -206,7 +223,8 @@
  <section id="results" class="sheet" hidden>
   <h2 id="winner"></h2>
   <ol id="podium"></ol>
-  <h3>Gallery</h3>
+  <ul id="awards" aria-label="Awards"></ul>
+  <h3 id="gallery-title">Gallery</h3>
   <div id="gallery"></div>
   <div class="go"><button class="btn primary big" id="again">Play again</button><p id="results-wait"></p></div>
  </section>
@@ -215,14 +233,14 @@
 <div id="avatar-preview-modal" class="modal" role="dialog" aria-modal="true" aria-label="Offline Cameo avatar preview" hidden>
  <div class="modal-card">
   <div class="modal-head">
-   <h3>Cameo Avatar Preview (Offline)</h3>
+   <h3>How the AI acts</h3>
    <button class="btn slim" type="button" id="avatar-preview-close">Close</button>
   </div>
-  <p class="muted-note">Illustrated full-body performer with planted stance, torso twist, wrist rotation, hand grips, and expressive face. Runs completely offline — no camera and no AI call.</p>
+  <p class="muted-note">On its Cameo turn, the AI moves this performer. This is a rehearsal: it uses no camera and calls no AI.</p>
   <canvas id="avatar-preview-canvas" width="1280" height="720" aria-label="Cameo avatar preview canvas"></canvas>
   <div class="link-acts">
-   <button class="btn slim" type="button" id="avatar-preview-jar" aria-pressed="true">Rehearse: Opening a stuck jar</button>
-   <button class="btn slim" type="button" id="avatar-preview-wave" aria-pressed="false">Rehearse: Friendly wave</button>
+   <button class="btn slim" type="button" id="avatar-preview-jar" aria-pressed="true">Open a stuck jar</button>
+   <button class="btn slim" type="button" id="avatar-preview-wave" aria-pressed="false">Wave</button>
   </div>
  </div>
 </div>

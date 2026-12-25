@@ -15,7 +15,7 @@ import {execFile} from 'node:child_process';
 import {rpc,say,tool} from './helpers';
 
 const extension=process.env.POLYFILL_DIR??'';
-test.skip(!existsSync(path.join(extension,'manifest.json')),'Set POLYFILL_DIR to the chatgpt-channels-polyfill folder.');
+test.skip(!extension||!existsSync(path.join(extension,'manifest.json')),'Set POLYFILL_DIR to the chatgpt-channels-polyfill folder.');
 
 const PAGE=`<!doctype html><meta charset="utf-8"><title>Stand-in</title>
 <style>body{font:15px system-ui;margin:16px;width:1010px}#prompt-textarea{border:1px solid #999;min-height:40px}#voice{width:480px;height:270px;background:#000}</style>
@@ -51,7 +51,10 @@ async function inChatGPT(widget:()=>Promise<string>,play:(page:Page,opened:Await
  }finally{await browser.close();rmSync(profile,{recursive:true,force:true});}
 }
 /** The page that a deployed server gives to ChatGPT. */
-const served=async()=>(await rpc('resources/read',{uri:'ui://doodle-duplex/room-v3.html'})).result.contents[0].text as string;
+const served=async()=>{
+ const {resources}=(await rpc('resources/list')).result as {resources:{uri:string}[]},{uri}=resources.find(r=>r.uri.startsWith('ui://'))!;
+ return (await rpc('resources/read',{uri})).result.contents[0].text as string;
+};
 /** A development build. On HTTPS, tldraw needs a licence key for the other one. */
 async function development(){
  const dir=mkdtempSync(path.join(tmpdir(),'doodle-build-'));
@@ -68,7 +71,7 @@ test('a game in ChatGPT: attach, see the canvas in Voice, guess in the call, and
   const {seat}=opened.structuredContent;
   const app=page.frameLocator('#app'),hud=page.locator('#mcp-channels-hud-root');
   await expect(app.locator('#lobby')).toBeVisible();
-  await expect(app.locator('#step-video span')).toContainText('Click Attach');
+  await expect(app.locator('#step-video span')).toContainText('Waiting for the host to connect the stage video');
 
   // The user attaches it, starts Voice, and lets the game speak first.
   await page.evaluate(()=>(window as any).startVoice());
@@ -90,6 +93,7 @@ test('a game in ChatGPT: attach, see the canvas in Voice, guess in the call, and
    const x=c.getContext('2d')!;x.drawImage(v,0,0,640,360);const {data}=x.getImageData(0,0,640,360);
    let n=0;for(let i=0;i<data.length;i+=4)if(data[i]+data[i+1]+data[i+2]<380)n++;return n;
   });
+  await app.locator('[data-deck=draw]').click();
   await app.locator('#start').click();
   const word=(await app.locator('#mask.known').getAttribute('aria-label'))!;
   await expect.poll(dark).toBe(0);

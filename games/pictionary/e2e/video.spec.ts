@@ -43,6 +43,7 @@ test('the live stage reaches the host as 1280×720 WebRTC video at ~15 fps with 
 
  // Link test: number appears ONLY in video, never in messages.
  const title=(await seen(viewer.page)).dark;
+ await host.page.click('#link-details summary');
  await host.page.click('#link-check');
  await expect.poll(async()=>(await seen(viewer.page)).dark).toBeGreaterThan(title*2);
  const code=JSON.parse(host.frames.findLast(f=>f.startsWith('{"t":"check"'))!).check.code;
@@ -52,7 +53,7 @@ test('the live stage reaches the host as 1280×720 WebRTC video at ~15 fps with 
  expect(say(await tool('link_check',{seat,code}))).toContain('Correct');
  await expect(host.page.locator('#step-tools')).toHaveClass(/done/);
 
- await host.page.selectOption('#set-deck','draw');
+ await host.page.click('[data-deck=draw]');
  await host.page.click('#start');
  const word=await secret(host.page);
  await expect.poll(async()=>(await seen(viewer.page)).dark).toBe(0);

@@ -1,5 +1,6 @@
-import {MAX_TIMER_SECONDS,MIN_TIMER_SECONDS,type Author,type EndReason,type GuessResult,type LiveProviderKind,type Phase,type RoundView,type SealedReveal,type Settings,type SolveView,type View} from '../src/shared/protocol';
+import {MAX_TIMER_SECONDS,MIN_TIMER_SECONDS,type Author,type Award,type EndReason,type GuessResult,type LiveProviderKind,type Phase,type RoundView,type SealedReveal,type Settings,type SolveView,type View} from '../src/shared/protocol';
 import {DETECTIVE_WATCH_MS,MAX_ACT_MS,MODE_META,MODES,type ClayPiece,type DeckMode,type DetectiveScene,type PoseFrame,type RoundMode} from '../src/shared/stage';
+import {STAND_IN_CARDS} from '../src/shared/stand-in';
 import {ACTIONS,generateDetectiveCard,SCULPT,WORDPLAY} from './cards';
 import {judge,judgeExact,WORDS} from './words';
 
@@ -72,7 +73,10 @@ export interface GameState{
  usedWordplay:string[];
  turn?:Turn;
  reveal?:NonNullable<View['reveal']>;
+ /** For the prizes at the end. */
+ stats?:Record<string,Stats>;
 }
+export interface Stats{fastest?:number;crowd:number;solved:number}
 export type GameEvent=
  |{type:'turn'}
  |{type:'ai-started'}
@@ -229,7 +233,7 @@ export class Game{
   for(const p of this.state.players)p.score=0;
   Object.assign(this.state,{
    round:1,turnNo:0,lastPerformer:{},lastOverallPerformer:undefined,performedCount:{},performedModes:{},
-   mixCursor:0,queuedNextMode:undefined,reveal:undefined,
+   mixCursor:0,queuedNextMode:undefined,reveal:undefined,stats:{},
   });
   return this.nextTurn(now);
  }
@@ -274,6 +278,15 @@ export class Game{
   const mode=MODES[this.state.mixCursor%MODES.length];
   this.state.mixCursor++;
   return mode;
+ }
+
+ /** What the reveal can announce. */
+ private nextMode():RoundMode|undefined{
+  const s=this.state;
+  if(s.phase!=='reveal')return undefined;
+  if(s.queuedNextMode)return s.queuedNextMode;
+  if(s.turnNo>=s.settings.rounds*Math.max(2,this.active.length))return undefined;
+  return s.settings.deck==='mix'?MODES[s.mixCursor%MODES.length]:s.settings.deck;
  }
 
  /** Upcoming creative mode in mix order, used as a tie-breaker so nobody repeats their Round-1 mode in Round 2. */
@@ -327,28 +340,12 @@ export class Game{
  }
 
  private pickCreativePrompt(mode:'draw'|'act'|'sculpt',ai:boolean):string[]{
-  const s=this.state;
-  const isMock=ai&&s.aiProvider==='mock-stand-in';
-  if(mode==='act'){
-   if(isMock){
-    const supported=ACTIONS.filter(a=>/jar|ladder|row|juggl/.test(a[0]));
-    if(supported.length)return this.pickFrom(supported,s.usedAct);
-   }
-   return this.pickFrom(ACTIONS,s.usedAct);
-  }
-  if(mode==='sculpt'){
-   if(isMock){
-    const supported=SCULPT.filter(a=>/snowman|duck|mushroom|traffic cone|rocket/.test(a[0]));
-    if(supported.length)return this.pickFrom(supported,s.usedSculpt);
-   }
-   return this.pickFrom(SCULPT,s.usedSculpt);
-  }
-  if(isMock){
-   const supported=WORDS.filter(w=>['sun','flower','house','bicycle','tree','rocket','sailboat'].includes(w[0]));
-   if(supported.length)return this.pickFrom(supported,s.usedDraw);
-  }
-  return this.pickFrom(WORDS,s.usedDraw);
+  const s=this.state,[pool,used]=({draw:[WORDS,s.usedDraw],act:[ACTIONS,s.usedAct],sculpt:[SCULPT,s.usedSculpt]} as const)[mode];
+  // The Mock Stand-in is scripted, so it gets a card that it has a script for.
+  const scripted:readonly string[]=STAND_IN_CARDS[mode];
+  return this.pickFrom(ai&&s.aiProvider==='mock-stand-in'?pool.filter(card=>scripted.includes(card[0])):pool,used);
  }
+
 
  nextTurn(now:number,explicitMode?:RoundMode):GameEvent[]{
   const s=this.state;
@@ -541,12 +538,26 @@ export class Game{
   return !turn.sealed.some(e=>e.playerId===p.id);
  }
 
+ private stat(id:string):Stats{return (this.state.stats??={})[id]??={crowd:0,solved:0};}
+ /** One prize each for speed, for performing and for sealed answers. Nobody gets one for nothing. */
+ private awards():Award[]{
+  const best=(value:(s:Stats)=>number|undefined)=>Object.entries(this.state.stats??{})
+   .filter(([id,s])=>this.player(id)&&value(s)).sort((a,b)=>value(b[1])!-value(a[1])!)[0];
+  const quick=best(s=>s.fastest===undefined?undefined:1e9-s.fastest),crowd=best(s=>s.crowd),mind=best(s=>s.solved);
+  return [
+   ...(quick?[{title:'Quickest eye',playerId:quick[0],detail:`got one in ${Math.max(1,Math.round(quick[1].fastest!/1000))} s`}]:[]),
+   ...(crowd?[{title:'Star performer',playerId:crowd[0],detail:`${crowd[1].crowd} points on stage`}]:[]),
+   ...(mind?[{title:'Sharpest mind',playerId:mind[0],detail:`${mind[1].solved} sealed answer${mind[1].solved>1?'s':''} right`}]:[]),
+  ];
+ }
+
  private solve(p:Player,now:number):GameEvent[]{
   const turn=this.state.turn!;
   const left=Math.max(0,turn.endsAt-now)/Math.max(1,turn.endsAt-turn.startedAt!);
   const points=100+Math.round(400*left)+(turn.solved.length?0:50);
   turn.solved.push({playerId:p.id,points});
   p.score+=points;
+  const stat=this.stat(p.id);stat.fastest=Math.min(stat.fastest??Infinity,now-turn.startedAt!);
   return this.active.some(other=>this.canGuess(other,now))?[]:this.endTurn('solved',now);
  }
 
@@ -611,7 +622,7 @@ export class Game{
      const correct=judgeExact(entry.text,turn.answers)==='correct';
      sealed.push({playerId:player.id,name:player.name,text:entry.text,correct});
      if(correct){
-      player.score+=SEALED_POINTS;
+      player.score+=SEALED_POINTS;this.stat(player.id).solved++;
       gains.push({playerId:player.id,points:SEALED_POINTS});
       turn.solved.push({playerId:player.id,points:SEALED_POINTS});
      }
@@ -626,7 +637,7 @@ export class Game{
    if(drawer&&gains.length){
     const guessers=Math.max(gains.length,this.active.filter(p=>p.id!==drawer.id).length);
     const points=Math.round(gains.reduce((sum,g)=>sum+g.points,0)/guessers*.6);
-    drawer.score+=points;
+    drawer.score+=points;this.stat(drawer.id).crowd+=points;
     gains.push({playerId:drawer.id,points});
    }
   }
@@ -709,6 +720,7 @@ export class Game{
     ...(waitingForCamera?{waitingForCamera:true}:{}),
    };
   }
+  const upNext=this.nextMode();
   const waitingForAi=Boolean(s.phase==='drawing'&&turn&&turn.drawerId===AI_ID&&turn.startedAt===undefined);
   const waitingForPerformer=Boolean(s.phase==='drawing'&&turn&&!MODE_META[turn.mode].sealed&&turn.startedAt===undefined);
   return {
@@ -733,6 +745,8 @@ export class Game{
     ...(this.knowsWord(playerId)?{word:turn.answers[0]}:{}),
    }:{}),
    ...(s.reveal?{reveal:s.reveal}:{}),
+   ...(upNext?{upNext}:{}),
+   ...(s.phase==='finished'?{awards:this.awards()}:{}),
   };
  }
 }

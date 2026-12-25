@@ -1,14 +1,16 @@
 import {Board,type Tool} from './board';
 import {createCanvasLine,STREAM} from './canvas-line';
 import {createEffects} from './effects';
-import {fetchLiveStatus,GptLiveBridge,MockStandInBridge,type LiveStatusInfo} from './live-bridge';
+import {fetchLiveStatus,GptLiveBridge,type LiveStatusInfo} from './live-bridge';
 import {connectRoom,store,type RoomAccess} from './room';
 import {createSound} from './sound';
-import {renderSculpt} from './stage-art';
+import {renderSVG} from 'uqr';
+import {renderAvatar,renderSculpt} from './stage-art';
+import {MockStandInBridge} from './stand-in';
 import {StageController} from './stage-view';
 import type {Look} from '../shared/shapes';
 import {BOARD,MAX_TIMER_SECONDS,MIN_TIMER_SECONDS,PALETTE,WIDTHS,toUnits,type Drawing,type FeedItem,type GuessResult,type LinkCheck,type LiveProviderKind,type PlayerView,type ServerMessage,type Settings,type View} from '../shared/protocol';
-import {MODE_META,type DeckMode,type RoundMode} from '../shared/stage';
+import {MODE_META,samplePose,type DeckMode,type RoundMode} from '../shared/stage';
 
 export interface HostPage{
  embeddedHost?:boolean;
@@ -29,6 +31,17 @@ const PROVIDER_LABELS:Record<LiveProviderKind,string>={
  'mock-stand-in':'Mock Stand-in (not GPT Live 1.2)',
 };
 
+/** One line for the performer, one for everybody else. */
+const RULES:Record<RoundMode,[string,string]>={
+ draw:['Draw it. No letters or numbers.','Guess early for more points.'],
+ act:['Act it out. No words, no sound.','What are they doing?'],
+ sculpt:['Build it in clay. The platter turns.','What is it? Guess early for more points.'],
+ detective:['','Watch closely. One question follows.'],
+ wordplay:['','One puzzle. One sealed answer.'],
+};
+const REVEAL_MS=8000,GAIN_MS=2400;
+const icon=(mode:string)=>{const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','#i-'+mode);svg.append(use);return svg;};
+
 export function mountGame(access:RoomAccess,page:HostPage={}){
  const embedded=Boolean(page.embeddedHost||page.askForVoice);
  const board=new Board($('board'),()=>notice('Click inside a closed shape to fill it.',2200));
@@ -37,7 +50,11 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  let view:View|undefined,me='',host=false,shownTurn=-1,shownPhase='',clock=0;
  let video=false,provider:LiveProviderKind='none',check:LinkCheck|undefined,aiCalled=false,problem='';
  let gallery:Drawing[]=[],hanging=false;
- const pictures=new Map<Drawing,HTMLImageElement>();
+ const pictures=new Map<Drawing,HTMLElement>();
+ /** The AI's Cameo turns, which play again in the gallery. */
+ const encores:{ctx:CanvasRenderingContext2D;drawing:Drawing}[]=[];
+ const gains=new Map<string,{points:number;at:number}>();
+ let introTimer:ReturnType<typeof setTimeout>|undefined;
  let color:string=PALETTE[0],width:number=WIDTHS[1],tool:Tool='pen';
  let noticeTimer:ReturnType<typeof setTimeout>|undefined,lastTick=0,streamFps=0;
  let liveStatus:LiveStatusInfo={realAvailable:false,model:'gpt-live-1.2',delegationModel:'gpt-6.3-astra',mockAvailable:true};
@@ -155,7 +172,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
     check=m.check;gallery=m.gallery;
     shownTurn=m.turn;board.reset(m.shapes);
     $('feed').replaceChildren();m.feed.forEach(item=>addFeed(item));
-    $<HTMLInputElement>('join-url').value=m.joinUrl;$('lobby-code').textContent=m.view.code;
+    $<HTMLInputElement>('join-url').value=m.joinUrl;$('lobby-code').textContent=m.view.code;showQr(m.joinUrl);
     if(m.seat)$<HTMLInputElement>('seat').value=m.seat;
     $<HTMLInputElement>('mcp-url').value=new URL(m.joinUrl).origin+'/mcp';
     if(host&&(line.connected||gptLive?.active||mockStandIn?.active))room.send({t:'video',connected:true,provider});
@@ -191,7 +208,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
     break;
    }
    case 'lock-result':
-    if(m.ok){sound.play('mark');if(view?.phase==='drawing')notice('Answer locked privately! Scored together at reveal.',2200);}
+    if(m.ok)sound.play('mark');
     else if(m.reason)notice(m.reason,2400);
     break;
    case 'drawing':gallery=[...gallery.filter(d=>d.turn!==m.drawing.turn),m.drawing];break;
@@ -223,6 +240,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   clock=next.now-Date.now();
   const before=view;view=next;
   if(next.aiProvider!=='none')provider=next.aiProvider;
+  for(const p of next.players){
+   const was=before?.players.find(b=>b.id===p.id)?.score;
+   if(was!==undefined&&p.score>was)gains.set(p.id,{points:p.score-was,at:performance.now()});
+  }
   stageView.setView(next,me,clock);
   if(next.turn!==shownTurn){
    shownTurn=next.turn;board.reset([]);
@@ -236,7 +257,12 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    $('pen').hidden=true;
    clearTransientNotice();
    if(next.phase==='drawing'&&before){
-    if(next.turn===1){gallery=[];$('feed').replaceChildren();}
+    if(next.turn===1){
+     // The heading of this turn came before the view.
+     const feed=$('feed'),heading=feed.lastElementChild;
+     gallery=[];encores.length=0;feed.replaceChildren(...(heading?.classList.contains('turn')?[heading]:[]));
+    }
+    intro(next);
     sound.play('turn');setTool('pen');pickColor(PALETTE[0]);
     const input=$<HTMLInputElement>('guess-text');input.value='';
     if(next.canGuess&&matchMedia('(pointer: fine)').matches)input.focus({preventScroll:true});
@@ -248,6 +274,27 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   gptLive?.syncView(next,hasEvidence);
   mockStandIn?.syncView(next,hasEvidence);
   render();
+ }
+
+ /** Says whose turn it is and what to do, before the stage shows anything. */
+ function intro(v:View){
+  const mode=v.stage?.mode??'draw',mine=v.drawerId===me,meta=MODE_META[mode],box=$('intro');
+  // The Detective scene starts at once, so its title is short.
+  const ms=meta.sealed?1300:mine?1900:1600;
+  $('intro-icon').setAttribute('href','#i-'+mode);
+  $('intro-mode').textContent=meta.label;
+  $('intro-who').textContent=!meta.performer?'Everybody plays':mine?'Your turn!':`${player(v.drawerId)?.name??'Somebody'} ${meta.verb}`;
+  $('intro-rule').textContent=RULES[mode][mine?0:1];
+  box.dataset.mode=mode;box.style.setProperty('--ms',ms+'ms');
+  clearTimeout(introTimer);
+  box.hidden=true;void box.offsetWidth;box.hidden=false;
+  introTimer=setTimeout(()=>{box.hidden=true;},ms);
+ }
+ function showQr(url:string){
+  // A phone cannot open the localhost of this computer.
+  const local=/^(localhost|127\.|\[::1\])/.test(new URL(url).host),box=$('qr');
+  box.hidden=local;
+  if(!local)box.innerHTML=renderSVG(url,{border:1});
  }
 
  // -------------------------------------------------------------------------
@@ -265,12 +312,14 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
 
   $('lobby').hidden=v.phase!=='lobby';
   $('results').hidden=v.phase!=='finished';
+  $('hud').hidden=!host;
+  if(v.phase!=='drawing')$('intro').hidden=true;
   $('board').hidden=!drawMode;
   $('stage-canvas').hidden=drawMode;
 
   const modeBadge=$('mode-badge');
   modeBadge.hidden=v.phase==='lobby'||v.phase==='finished';
-  modeBadge.textContent=meta.label;
+  modeBadge.replaceChildren(icon(mode),meta.label);
   modeBadge.dataset.mode=mode;
 
   $('round').textContent=v.round&&v.phase!=='finished'?`Turn ${v.turn} · Round ${v.round}/${v.settings.rounds}`:`Room ${v.code}`;
@@ -290,10 +339,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    $<HTMLInputElement>('lock-text').disabled=!v.canLock;
    $<HTMLButtonElement>('lock-submit').disabled=!v.canLock;
    $('lock-status').textContent=watchingDetective
-    ?'Watch the scene closely — the question and BEFORE / AFTER evidence open when the clip finishes.'
+    ?'Watch closely. The question comes when the scene ends.'
     :alreadyLocked
-     ?'Answer locked privately! Waiting for everyone else to reveal together.'
-     :'Lock one private answer — no speed bonus or early feedback.';
+     ?'Your answer is sealed. All answers open together.'
+     :'One answer, sealed until everybody is ready. Taking your time costs nothing.';
   }
 
   $('host-bar').hidden=!host||v.phase==='lobby'||v.phase==='finished';
@@ -310,12 +359,12 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    if(meta.sealed){
     if(mode==='wordplay'){
      // Do not repeat the Wordplay prompt twice — stage card holds the hero prompt!
-     label.textContent='Wordplay · Lock one private answer';
+     label.textContent='Solve the card and seal one answer';
      mask.className='clue-line';
      mask.setAttribute('aria-label',v.stage?.clue??'');
-     mask.textContent=`${v.stage?.locked.length??0} of ${v.players.length} seats locked`;
+     mask.textContent=`${v.stage?.locked.length??0} of ${v.players.filter(p=>p.connected).length} answers sealed`;
     }else{
-     label.textContent=watchingDetective?'Detective · Watch the scene':'Detective · Compare BEFORE and AFTER';
+     label.textContent=watchingDetective?'A question follows':'The evidence is on the stage';
      const clueText=watchingDetective?'Watch closely…':(v.stage?.clue??'');
      mask.className='clue-line';
      mask.setAttribute('aria-label',clueText);
@@ -333,11 +382,15 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
      ?`${aiName()} is preparing (${meta.label})`
      :v.stage?.waitingForCamera
       ?`${nameOf(drawer)} is setting up their camera`
-      :`${nameOf(drawer)} ${meta.verb} · guess from the stage`;
+      :`${nameOf(drawer)} ${meta.verb}`;
     mask.className='clue-line';
     mask.setAttribute('aria-label','Guess from the shared stage');
-    mask.textContent=v.waitingForPerformer?'Clock starts when ready':'Watch the stage and type your guess';
+    mask.textContent=v.waitingForPerformer?'The clock starts when they are ready':mode==='act'?'What are they doing?':'What is it?';
    }
+  }else if(v.phase==='reveal'){
+   label.textContent=v.upNext?'Next up':'That was the last turn';
+   mask.className='next';mask.removeAttribute('aria-label');
+   mask.replaceChildren(v.upNext?MODE_META[v.upNext].label:'Final scores');
   }else{label.textContent='';mask.className='';mask.replaceChildren();}
 
   // Reveal banner: for Draw/Cameo/Sculpt show crisp bottom overlay; for Detective/Wordplay full-stage canvas handles reveal!
@@ -373,7 +426,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
     :p.solved?'got it'
     :p.locked?'locked'
     :p.connected?'':'away';
-   row.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',stateText),el('b','',String(p.score)));
+   row.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',stateText));
+   const gain=gains.get(p.id),age=gain?performance.now()-gain.at:Infinity;
+   if(gain&&age<GAIN_MS){const up=el('span','gain','+'+gain.points);up.style.animationDelay=`-${Math.round(age)}ms`;row.append(up);}
+   row.append(el('b','',String(p.score)));
    if(host&&p.kind==='human'&&p.id!==me){
     const kick=el('button','kick','×');kick.setAttribute('aria-label',`Remove ${p.name}`);kick.onclick=()=>room.send({t:'kick',id:p.id});row.append(kick);
    }
@@ -390,7 +446,8 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const name=$<HTMLInputElement>('my-name');
   if(document.activeElement!==name)name.value=player(me)?.name??'';
   $('host-settings').hidden=!host;$('link-panel').hidden=!host;$('start').hidden=!host;
-  $<HTMLSelectElement>('set-deck').value=v.settings.deck;
+  $('deck-title').textContent=host?'What shall we play?':'The host picks the game';
+  for(const tile of $('deck').querySelectorAll<HTMLButtonElement>('button')){tile.setAttribute('aria-pressed',String(tile.dataset.deck===v.settings.deck));tile.disabled=!host;}
   $<HTMLSelectElement>('set-rounds').value=String(v.settings.rounds);
   $<HTMLInputElement>('set-seconds').value=String(v.settings.seconds);
   $<HTMLInputElement>('set-ai').checked=v.settings.aiPlays;
@@ -403,7 +460,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const rows=v.players.map(p=>{
    const li=el('li',p.kind);
    const badge=p.kind==='ai'
-    ?(v.aiProvider==='mock-stand-in'?'Mock Stand-in':v.aiVideoReady?'Live AI · Video':'Tools only (no video)')
+    ?(v.aiProvider==='mock-stand-in'?'Scripted, not an AI':v.aiVideoReady?'Live AI · Video':'Tools only (no video)')
     :(p.host?'Host':'Guest');
    li.append(el('i','dot'),el('span','name',p.name+(p.id===me?' (you)':'')),el('span','state',badge));
    return li;
@@ -420,10 +477,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const enough=v.players.filter(p=>p.connected).length>1;
   $<HTMLButtonElement>('start').disabled=!enough;
   $('lobby-wait').textContent=!host
-   ?'Waiting for the host to start the game.'
+   ?'You are in. The host starts the game.'
    :enough?'':v.aiToolsReady&&!v.aiVideoReady
-    ?'MCP tools connected, but live stage video (WebRTC) is off. Attach stage video, join Mock Stand-in, or invite a friend.'
-    :'Invite a friend, connect GPT Live 1.2 (with stage video), or join Mock Stand-in (need 2+ ready seats).';
+    ?'The AI has the game tools, but it cannot see the stage yet. Attach the stage video, or invite a friend.'
+    :'Two players start a game: invite a friend, or let an AI join.';
   $('manual').hidden=embedded;
   renderLink();
  }
@@ -437,10 +494,10 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const isMock=activeProvider==='mock-stand-in';
   step('step-video',videoLive||isMock,
    videoLive?`Live stage video connected via ${provLabel}.`
-    :isMock?'Deterministic Mock Stand-in seated (not GPT Live 1.2; no video stream).'
+    :isMock?'The Mock Stand-in is seated. It is a script, not GPT Live 1.2, and gets no video.'
      :view?.aiToolsReady?'Tools connected, but live stage video (WebRTC) is NOT connected yet.'
-      :embedded?'Ready for MCP Realtime host WebRTC stage feed.'
-       :'No AI connected yet — choose GPT Live 1.2, Mock Stand-in, or an MCP Realtime host.');
+      :embedded?'Waiting for the host to connect the stage video.'
+       :'No AI is connected yet.');
   const testing=check&&!check.passed;
   const toolsOk=Boolean(check?.passed||view?.aiToolsReady||aiCalled);
   step('step-tools',toolsOk,check?.passed?`Verified: read ${check.code} from stage video & called link_check.`
@@ -456,13 +513,14 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   joinReal.title=liveStatus.realAvailable?`Connect live ${liveStatus.model} via server-side API key`:'Configure server-side OPENAI_API_KEY or DOODLE_OPENAI_API_KEY to enable live GPT Live 1.2';
   joinMock.hidden=liveDirect;
   endLive.hidden=!liveDirect;
+  endLive.textContent=mockStandIn?.active?'Remove the Stand-in':'End AI call';
   muteLive.hidden=!gptLive?.active;
   muteLive.textContent=liveMicMuted?'Unmute mic':'Mute mic';
   $('live-provider-note').textContent=liveDirect
    ?liveStateText+(gptLive?.active?' · Mic & speaker auto-mute during scored rounds.':'')
    :liveStatus.realAvailable
-    ?`Server ready for live ${liveStatus.model} (or use zero-key Mock Stand-in).`
-    :`No server API key configured for ${liveStatus.model}. Use Mock Stand-in or attach an MCP Realtime host.`;
+    ?`${liveStatus.model} sees the stage, plays every mode and talks between turns. The Mock Stand-in is a scripted player for trying things out.`
+    :`${liveStatus.model} needs an API key on the server, and there is none here. The Mock Stand-in is a scripted player, not an AI.`;
 
   $('ask-video').hidden=video||!embedded||Boolean(page.realtimeMetaForwarded);
   $<HTMLButtonElement>('link-check').disabled=!video;
@@ -470,8 +528,13 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
 
  function renderResults(v:View){
   const ranks=[...v.players].sort((a,b)=>b.score-a.score),[first,second]=ranks;
-  $('winner').textContent=second&&first.score===second.score?'It is a draw!':first.id===me?'You win!':`${first.name} wins!`;
-  $('podium').replaceChildren(...ranks.map((p,i)=>{const li=el('li',p.kind);li.append(el('span','place',String(i+1)),el('span','name',nameOf(p)),el('b','',String(p.score)));return li;}));
+  $('winner').textContent=second&&first.score===second.score?(first.score?'It’s a tie!':'Nobody scored. Again?'):first.id===me?'You win!':`${first.name} wins!`;
+  $('podium').replaceChildren(...ranks.map(p=>{const li=el('li',p.kind);li.append(el('span','place',String(1+ranks.findIndex(r=>r.score===p.score))),el('span','name',nameOf(p)),el('b','',String(p.score)));return li;}));
+  $('awards').replaceChildren(...(v.awards??[]).flatMap(a=>{
+   const winner=player(a.playerId);if(!winner)return [];
+   const li=el('li',winner.kind);li.append(el('small','',a.title),el('b','',nameOf(winner)),el('small','',a.detail));return [li];
+  }));
+  $('gallery-title').hidden=!gallery.length;
   $('gallery').replaceChildren(...gallery.map(d=>{
    const card=el('figure',d.by),picture=el('div','picture'),caption=el('figcaption');
    picture.setAttribute('role','img');picture.setAttribute('aria-label',`${d.word}, ${MODE_META[d.mode].label} by ${d.name}`);
@@ -488,11 +551,14 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   hanging=true;
   try{
    for(let next;view?.phase==='finished'&&(next=gallery.find(d=>!pictures.has(d)));){
-    let image:HTMLImageElement|null=null;
+    let image:HTMLElement|null=null;
     if(next.mode==='sculpt'&&next.clay){
      const c=document.createElement('canvas');c.width=BOARD.width;c.height=BOARD.height;
-     renderSculpt(c.getContext('2d')!,next.clay,18);
-     image=new Image();image.src=c.toDataURL('image/png');
+     renderSculpt(c.getContext('2d')!,next.clay,{turn:24});
+     const still=new Image();still.src=c.toDataURL('image/png');image=still;
+    }else if(next.frames){
+     const c=document.createElement('canvas');c.width=BOARD.width/2;c.height=BOARD.height/2;
+     const ctx=c.getContext('2d')!;ctx.scale(.5,.5);encores.push({ctx,drawing:next});image=c;
     }else{
      image=await board.picture(next.shapes).catch(()=>null);
     }
@@ -530,7 +596,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
  }
 
  function addFeed(item:FeedItem,fresh=false){
-  const feed=$('feed'),row=el('li',`${item.kind} ${item.by??''}`);
+  const feed=$('feed'),row=el('li',`${item.kind} ${item.by??''}${item.kind==='system'&&/^\d+ · /.test(item.text)?' turn':''}`);
   if(item.kind==='system')row.textContent=item.text;
   else{
    row.append(el('b','',item.playerId===me?'You':item.name),el('span','',item.text));
@@ -647,7 +713,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
 
  $<HTMLInputElement>('my-name').onchange=event=>{const name=(event.target as HTMLInputElement).value.trim();if(name){store.set('name',name);room.send({t:'name',name});}};
  const set=(settings:Partial<Settings>)=>room.send({t:'settings',settings});
- $<HTMLSelectElement>('set-deck').onchange=e=>set({deck:(e.target as HTMLSelectElement).value as DeckMode});
+ for(const tile of $('deck').querySelectorAll<HTMLButtonElement>('button'))tile.onclick=()=>set({deck:tile.dataset.deck as DeckMode});
  $<HTMLSelectElement>('set-rounds').onchange=e=>set({rounds:Number((e.target as HTMLSelectElement).value)});
  $<HTMLInputElement>('set-seconds').onchange=e=>{
   const val=Number((e.target as HTMLInputElement).value);
@@ -678,6 +744,8 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   board.frame(now);effects.frame(now);stageView.frame(now);
   if(!pen.hidden&&now-penAt>(pen.classList.contains('ai')?900:2500))pen.hidden=true;
 
+  if(view?.phase==='finished')for(const {ctx,drawing} of encores)renderAvatar(ctx,samplePose(drawing.frames!,now),now);
+
   const serverNow=Date.now()+clock;
   if(view?.phase==='drawing'&&view.stage?.mode==='detective'&&view.stage.watchUntil&&serverNow>=view.stage.watchUntil&&detectiveOpenedTurn!==view.turn){
    detectiveOpenedTurn=view.turn;
@@ -690,9 +758,16 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   const timer=$('timer');
   const watchingDetective=Boolean(view?.phase==='drawing'&&view.stage?.mode==='detective'&&view.stage.watchUntil&&serverNow<view.stage.watchUntil);
   const inPrep=Boolean(view?.phase==='drawing'&&view.waitingForPerformer&&view.graceUntil);
-  timer.hidden=!(view?.phase==='drawing'&&(view.endsAt||watchingDetective||inPrep));
+  const resting=view?.phase==='reveal'&&view.reveal;
+  timer.hidden=!(resting||view?.phase==='drawing'&&(view.endsAt||watchingDetective||inPrep));
+  timer.classList.toggle('resting',Boolean(resting));
   if(!timer.hidden){
-   if(watchingDetective){
+   if(resting){
+    const left=Math.max(0,resting.nextAt-serverNow);
+    timer.classList.remove('watching','urgent');
+    $('timer-ring').style.strokeDashoffset=String(100-100*Math.min(1,left/REVEAL_MS));
+    $('timer-text').textContent=String(Math.ceil(left/1000));
+   }else if(watchingDetective){
     const watchLeft=Math.max(0,view!.stage!.watchUntil!-serverNow);
     const watchSec=Math.ceil(watchLeft/1000);
     timer.classList.add('watching');

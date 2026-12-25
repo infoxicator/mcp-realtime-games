@@ -78,12 +78,18 @@ export interface View{
  canLock:boolean;
  stage?:RoundView;
  reveal?:{word:string;mode:RoundMode;reason:EndReason;gains:SolveView[];sealed?:SealedReveal[];nextAt:number};
+ /** During a reveal: the mode of the next turn. Missing before the last scoreboard. */
+ upNext?:RoundMode;
+ awards?:Award[];
 }
+export interface Award{title:string;playerId:string;detail:string}
 export type EndReason='solved'|'time'|'skipped'|'left'|'no-ai';
 
 export interface FeedItem{id:number;kind:'guess'|'correct'|'system';playerId?:string;name?:string;by?:Author;text:string;points?:number;via?:Via}
 export type Via='web'|'mcp'|'voice'|'button'|'live';
-export interface Drawing{turn:number;mode:RoundMode;by:Author;name:string;word:string;shapes:BoardShape[];clay?:ClayPiece[]}
+export interface Drawing{turn:number;mode:RoundMode;by:Author;name:string;word:string;shapes:BoardShape[];clay?:ClayPiece[];
+ /** The AI's own avatar performance. A person's camera is never kept. */
+ frames?:PoseFrame[]}
 
 export interface LinkCheck{code:string;passed:boolean}
 export type ServerMessage=

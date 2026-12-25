@@ -1,5 +1,5 @@
 import {PALETTE} from '../src/shared/protocol';
-import {CLAY_LIMIT,FACE_EXPRESSIONS,HAND_POSES,MAX_ACT_FRAMES,MAX_ACT_MS,MAX_FRAME_MS,MIN_ACT_FRAMES,MIN_FRAME_MS,POSE_BOUNDS} from '../src/shared/stage';
+import {CLAY_GUIDE,CLAY_LIMIT,FACE_EXPRESSIONS,HAND_BOUNDS,HAND_POSES,MAX_ACT_FRAMES,MAX_ACT_MS,MAX_FRAME_MS,MIN_ACT_FRAMES,MIN_FRAME_MS,POSE_BOUNDS,POSE_GUIDE} from '../src/shared/stage';
 import {HOW_TO_PLAY} from './prompts';
 
 /** Explicit GPT Live 1.2 model identifiers — never silently substituted. */
@@ -24,7 +24,10 @@ const coordX={type:'number',minimum:-380,maximum:1380,description:'0 is left, 10
 const coordY={type:'number',minimum:0,maximum:1000,description:'0 is top, 1000 is bottom'};
 const colorStr={type:'string',maxLength:20,description:`Color from the shared palette: ${PALETTE.join(', ')} or basic name like red, blue, black.`};
 
+const handPlace={type:'object',additionalProperties:false,required:['x','y'],properties:{x:{type:'number',minimum:HAND_BOUNDS.x[0],maximum:HAND_BOUNDS.x[1]},y:{type:'number',minimum:HAND_BOUNDS.y[0],maximum:HAND_BOUNDS.y[1]}}};
 const poseProps=Object.fromEntries([
+ ['leftHandAt',handPlace],
+ ['rightHandAt',handPlace],
  ...Object.entries(POSE_BOUNDS).map(([k,[min,max]])=>[k,intRange(min,max)]),
  ['expression',{type:'string',enum:[...FACE_EXPRESSIONS],description:'Facial expression: neutral, focused, effort, strain, surprised, or happy.'}],
  ['leftHand',{type:'string',enum:[...HAND_POSES],description:'Left hand shape: open, grip (fist/jar grip), point, or flat.'}],
@@ -34,8 +37,8 @@ const poseProps=Object.fromEntries([
 const clayPieceProps={
  shape:{type:'string',enum:['ball','block','roll']},
  color:intRange(0,5),
- x:intRange(6,94),
- y:intRange(6,94),
+ x:{type:'number',minimum:6,maximum:94},
+ y:{type:'number',minimum:6,maximum:94},
  z:intRange(-35,35),
  size:intRange(3,30),
  stretch:intRange(50,200),
@@ -91,7 +94,7 @@ export const LIVE_DELEGATION_TOOLS=[
  },
  {
   name:'perform_pose_sequence',
-  description:`Choreograph ${MIN_ACT_FRAMES}–${MAX_ACT_FRAMES} looping full-body avatar poses on your Cameo turn (total <= ${MAX_ACT_MS} ms, each frame ${MIN_FRAME_MS}..${MAX_FRAME_MS} ms). Use twist, crouch, lean, headTilt, arms, elbows, legs, and hand grips (open/grip/point/flat) to convey physical effort and release. Omitted fields inherit from the previous frame.`,
+  description:`Choreograph ${MIN_ACT_FRAMES}–${MAX_ACT_FRAMES} looping full-body avatar poses on your Cameo turn (total <= ${MAX_ACT_MS} ms, each frame ${MIN_FRAME_MS}..${MAX_FRAME_MS} ms). ${POSE_GUIDE} Omitted fields inherit from the previous frame.`,
   parameters:{
    type:'object',additionalProperties:false,required:['turn','frames'],
    properties:{
@@ -111,7 +114,7 @@ export const LIVE_DELEGATION_TOOLS=[
  },
  {
   name:'shape_clay',
-  description:`Arrange up to ${CLAY_LIMIT} clay pieces (ball, block, roll) on the shared Sculpt turntable. Colors: 0 terracotta, 1 blue, 2 green, 3 gold, 4 lilac, 5 ivory. Coordinates x/y 6..94, z -35..35, size 3..30, stretch 50..200, angle -180..180.`,
+  description:`Arrange up to ${CLAY_LIMIT} clay pieces (ball, block, roll) on the shared Sculpt turntable. Colors: 0 terracotta, 1 blue, 2 green, 3 gold, 4 lilac, 5 ivory. ${CLAY_GUIDE}`,
   parameters:{
    type:'object',additionalProperties:false,required:['turn','pieces'],
    properties:{
@@ -125,7 +128,7 @@ export const LIVE_DELEGATION_TOOLS=[
  },
  {
   name:'lock_answer',
-  description:'Lock your one private answer in Detective (after the BEFORE/AFTER question opens) or Wordplay. No speed bonus; do not speak your answer aloud.',
+  description:'Lock your one private answer in Detective (after the question opens) or Wordplay. No speed bonus; do not speak your answer aloud.',
   parameters:{
    type:'object',additionalProperties:false,required:['turn','text'],
    properties:{turn:turnProp,text:{type:'string',minLength:1,maxLength:100}},

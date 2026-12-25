@@ -161,7 +161,7 @@ try{
  console.log('[smoke] Connected to REAL OpenAI gpt-live-1.2 over WebRTC.');
 
  // 1. Real AI Cameo turn (skip host & guest turns to land directly on AI Cameo)
- await host.selectOption('#set-deck','act');
+ await host.click('[data-deck=act]');
  await host.selectOption('#set-rounds','5');
  await host.click('#start');
  await host.waitForSelector('#stage:visible');

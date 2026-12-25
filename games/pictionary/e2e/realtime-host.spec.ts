@@ -17,7 +17,7 @@ import {ORIGIN} from './helpers';
  *   REALTIME_HOST_DIR=/path/to/mcp-ext-realtime/examples/realtime-host npx playwright test e2e/realtime-host.spec.ts
  */
 const hostDir=process.env.REALTIME_HOST_DIR??'';
-test.skip(!existsSync(path.join(hostDir,'dist','index.html')),'Set REALTIME_HOST_DIR to a built examples/realtime-host folder.');
+test.skip(!hostDir||!existsSync(path.join(hostDir,'dist','index.html')),'Set REALTIME_HOST_DIR to a built examples/realtime-host folder.');
 
 test.setTimeout(60_000);
 

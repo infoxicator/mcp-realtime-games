@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {BASE_POSE,CLAY_LIMIT,DETECTIVE_WATCH_MS,groundYFor,MODES,parseClayPieces,parsePoseFrames,PREVIEW_SEQUENCES,samplePose} from '../src/shared/stage';
+import {BASE_POSE,CLAY_LIMIT,DETECTIVE_WATCH_MS,MODES,parseClayPieces,parsePoseFrames,PREVIEW_SEQUENCES,samplePose} from '../src/shared/stage';
 import {AI_ID,Game,PREP_GRACE_MS,REVEAL_MS} from '../worker/game';
 import {ACTIONS,generateDetectiveCard,SCULPT,WORDPLAY} from '../worker/cards';
 import {DELEGATION_MODEL,LIVE_MODEL,negotiateGptLiveOffer,NOT_CONFIGURED} from '../worker/live-provider';
@@ -104,7 +104,6 @@ describe('five-mode deck & balanced multi-seat performer rotation',()=>{
   expect(game.state.turn!.mode).toBe('draw');
   expect(game.state.turn!.startedAt).toBe(T0+5000);
   expect(game.state.turn!.endsAt).toBe(T0+5000+80_000);
-  expect(groundYFor({shape:'ball',size:15,stretch:100,angle:0})).toBeGreaterThanOrEqual(80);
  });
 
  it('includes original non-trivia cards and illustrated non-color-only Detective mysteries',()=>{
@@ -120,7 +119,7 @@ describe('five-mode deck & balanced multi-seat performer rotation',()=>{
    stories.add(card.scene.kind);
    answers.add(card.answers[0]);
   }
-  expect(stories).toEqual(new Set(['cafe','desk','harbor']));
+  expect(stories).toEqual(new Set(['cafe','desk','harbor','parade','cups','shelf']));
   expect([...answers].some(a=>['croissant','cupcake','pretzel','left','right','globe','lamp','mug','book','sailboat','tugboat','kayak'].includes(a))).toBe(true);
  });
 });

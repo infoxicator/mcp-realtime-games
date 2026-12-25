@@ -5,7 +5,7 @@ test('friends join by link, see each stroke live, guess, and finish a Draw game'
  const [a,b,c]=[await open(browser),await open(browser),await open(browser,{viewport:{width:390,height:780},hasTouch:true,isMobile:true})];
  const {code}=await hostRoom(a.page,'Alex');
  await joinRoom(b.page,code,'Ada');await joinRoom(c.page,code,'Lin');
- await a.page.selectOption('#set-deck','draw');
+ await a.page.click('[data-deck=draw]');
  await a.page.selectOption('#set-rounds','1');
  await a.page.click('#start');
  const word=await secret(a.page);

@@ -1,7 +1,8 @@
 import {DurableObject} from 'cloudflare:workers';
 import {MAX_INK_SHAPES,parseClientMessage,type BoardCommand,type ClientMessage,type Drawing,type FeedItem,type LinkCheck,type LiveProviderKind,type ServerMessage,type Via} from '../src/shared/protocol';
 import {painted,type BoardShape} from '../src/shared/shapes';
-import {MODE_META,parseClayPieces,parsePoseFrames} from '../src/shared/stage';
+import {CLAY_GUIDE,MODE_META,parseClayPieces,parsePoseFrames,POSE_GUIDE} from '../src/shared/stage';
+import {floating} from '../src/shared/clay';
 import {getIndexAbove} from '@tldraw/utils';
 import {AI_ID,Game,type GameEvent,type GameState,type Player} from './game';
 import {brief,sayFor,type Say} from './prompts';
@@ -194,11 +195,8 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
     this.clearCamera();
     const turn=game!.state.turn!;
     const label=MODE_META[turn.mode].label;
-    if(turn.drawerId)this.post({kind:'system',text:`${label}: ${game!.drawer!.name} ${MODE_META[turn.mode].verb} now.`});
-    else if(turn.mode==='detective')this.post({kind:'system',text:`Detective: watch the scene closely!`});
-    else this.post({kind:'system',text:`Wordplay: lock one private answer.`});
-   }else if(event.type==='detective-open'){
-    this.post({kind:'system',text:`Detective question is open! Compare BEFORE and AFTER and lock one answer.`});
+    // One line per turn, as a heading for its guesses.
+    this.post({kind:'system',text:`${turn.no} · ${label} · ${game!.drawer?.name??'everybody'}`});
    }else if(event.type==='reveal'){
     this.clearCamera(event.turn.no);
     const {turn,reveal}=event,drawer=game!.player(turn.drawerId);
@@ -211,6 +209,11 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
     }else if(turn.mode==='sculpt'&&turn.clay.length){
      room.turns.push(turn.no);
      const drawing:Omit<Drawing,'shapes'>={turn:turn.no,mode:'sculpt',by:drawer?.kind??'human',name:drawer?.name??'A player',word:reveal.word,clay:turn.clay};
+     await this.ctx.storage.put(`drawing/${turn.no}`,drawing);
+     this.broadcast({t:'drawing',drawing:{...drawing,shapes:[]}});
+    }else if(turn.mode==='act'&&turn.drawerId===AI_ID&&turn.gesture){
+     room.turns.push(turn.no);
+     const drawing:Omit<Drawing,'shapes'>={turn:turn.no,mode:'act',by:'ai',name:drawer?.name??'The AI',word:reveal.word,frames:turn.gesture.frames};
      await this.ctx.storage.put(`drawing/${turn.no}`,drawing);
      this.broadcast({t:'drawing',drawing:{...drawing,shapes:[]}});
     }
@@ -600,9 +603,9 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
      await this.happened([{type:'ai-started'}]);
     }
     const guide=mode==='act'
-     ?'Call perform_pose_sequence with 2–8 expressive full-body poses (include expression, twist, crouch, lean, wrists, arms, elbows, and hand grips — keep planted wide feet and hands in front of chest for two-handed objects).'
+     ?`Call perform_pose_sequence with 4–8 poses. ${POSE_GUIDE}`
      :mode==='sculpt'
-      ?'Call shape_clay with up to 18 clay balls, blocks, and rolls on the shared turntable (y=86 rests on the turntable surface).'
+      ?`Call shape_clay with 4–18 clay balls, blocks, and rolls. ${CLAY_GUIDE}`
       :'Draw with draw_many / draw_shape / draw_stroke / fill_region on the 0..1000 canvas.';
     return {
      ok:true,
@@ -632,7 +635,13 @@ export class DoodleRoom extends DurableObject<TurnBindings>{
     this.broadcast({t:'clay',turn:turnNo,pieces:parsed.pieces});
     this.command('shape_clay',`${parsed.pieces.length} pieces`);
     await this.save();
-    return {ok:true,text:`Clay turntable updated with ${parsed.pieces.length} pieces.`,data:{shaped:true,pieces:parsed.pieces.length,turn:turnNo}};
+    // A person sees that a piece hangs in the air. A tool call has to say it.
+    const loose=floating(parsed.pieces).map(i=>i+1);
+    return {
+     ok:true,
+     text:`Clay turntable updated with ${parsed.pieces.length} pieces.${loose.length?` Not touching anything, so in the air: piece ${loose.join(', ')}. Move them onto the platter (y=94) or against another piece, and call shape_clay again.`:' Everything is attached.'}`,
+     data:{shaped:true,pieces:parsed.pieces.length,turn:turnNo,...(loose.length?{floating_pieces:loose}:{})},
+    };
    }
   }
 

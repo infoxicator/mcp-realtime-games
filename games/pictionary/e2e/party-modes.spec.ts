@@ -97,7 +97,7 @@ test('two humans + AI seat: Cameo remote camera & AI avatar, Sculpt both ways, D
  await attachWebRtcStage(rtcViewer.page);
  await expect(host.page.locator('#step-video')).toHaveClass(/done/);
  await tool('get_game_state',{seat});
- await host.page.selectOption('#set-deck','act');
+ await host.page.click('[data-deck=act]');
  await host.page.selectOption('#set-rounds','5');
  await host.page.click('#start');
 
@@ -297,7 +297,7 @@ test('zero-key Mock Stand-in is clearly distinguished from real GPT Live 1.2, an
  await host.page.click('#join-mock-live');
  await expect(host.page.locator('#hud-video')).toContainText('AI Seat: Mock Stand-in (not GPT Live 1.2)');
  await expect(host.page.locator('#lobby-players')).toContainText('Mock Stand-in');
- await host.page.selectOption('#set-deck','wordplay');
+ await host.page.click('[data-deck=wordplay]');
  await host.page.click('#start');
  await expect(host.page.locator('#players')).toContainText('Mock Stand-in');
  await expect(host.page.locator('#players')).not.toContainText('GPT Live 1.2');

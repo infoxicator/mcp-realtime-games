@@ -1,10 +1,14 @@
 import {BOARD,type ClientMessage,type View} from '../shared/protocol';
-import {BASE_POSE,CLAY_COLOR_NAMES,CLAY_COLORS,CLAY_LIMIT,CLAY_SHAPES,DETECTIVE_WATCH_MS,groundYFor,PREVIEW_SEQUENCES,samplePose,type ClayPiece,type ClayShape} from '../shared/stage';
-import {hitTestClay,renderAvatar,renderBackdrop,renderDetective,renderDetectiveReview,renderSculpt,renderSealedReveal,renderWordplay} from './stage-art';
+import {BASE_POSE,CLAY_COLOR_NAMES,CLAY_COLORS,CLAY_LIMIT,CLAY_SHAPES,DETECTIVE_WATCH_MS,PREVIEW_SEQUENCES,samplePose,type ClayPiece,type ClayShape} from '../shared/stage';
+import {drop,fitZoom,floating,groundYFor,onPlane,pick} from '../shared/clay';
+import {renderDetective,renderDetectiveReview} from './detective-art';
+import {renderAvatar,renderBackdrop,renderSculpt,renderSealedReveal,renderWordplay} from './stage-art';
 
 const CAM_FRAME_MS=165;
 const CAM_FRESH_MS=1500;
 const CLAY_DEBOUNCE_MS=95;
+const REVEAL_MS=8000;
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
 
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const stopStream=(stream:MediaStream)=>{for(const t of stream.getTracks())t.stop();};
@@ -23,6 +27,9 @@ export class StageController{
  private clay:ClayPiece[]=[];
  private clayHistory:ClayPiece[][]=[];
  private selectedClay=0;
+ private clayColor=0;
+ /** Follows the size of the sculpture. It holds still during a drag. */
+ private zoom=1;
  private draggingClay=false;
  private dragMoved=false;
  private dragStartX=0;
@@ -100,6 +107,7 @@ export class StageController{
    this.clayHistory=[];
    this.selectedClay=0;
    this.clayPreviewSpin=false;
+   this.zoom=1;
    this.clayPendingSync=false;
    if(this.claySendTimer){clearTimeout(this.claySendTimer);this.claySendTimer=undefined;}
   }else if(view.stage?.mode==='sculpt'&&view.drawerId!==me){
@@ -146,7 +154,7 @@ export class StageController{
 
   // Full-stage celebratory reveal composition for Detective & Wordplay!
   if(view.phase==='reveal'&&view.reveal?.sealed&&(stage.mode==='wordplay'||stage.mode==='detective')){
-   renderSealedReveal(c,stage.mode,view.reveal.word,view.reveal.sealed);
+   renderSealedReveal(c,stage.mode,view.reveal.word,view.reveal.sealed,serverNow-(view.reveal.nextAt-REVEAL_MS),calm.matches);
    return;
   }
 
@@ -154,8 +162,11 @@ export class StageController{
    const isPerformer=view.phase==='drawing'&&view.drawerId===this.me;
    const pieces=isPerformer&&!forStream?this.clay:stage.clay;
    const spinning=forStream||!isPerformer||this.clayPreviewSpin;
-   const angle=spinning?38*Math.sin(nowMs/1550):0;
-   renderSculpt(c,pieces,angle,isPerformer&&!forStream&&!this.clayPreviewSpin?this.selectedClay:-1);
+   renderSculpt(c,pieces,{
+    turn:spinning?48*Math.sin(nowMs/1700):0,
+    zoom:forStream?fitZoom(pieces):this.zoom,
+    picked:isPerformer&&!forStream&&!spinning?this.selectedClay:-1,
+   });
    return;
   }
 
@@ -190,16 +201,11 @@ export class StageController{
     return;
    }
    renderBackdrop(c,'stage');
-   c.fillStyle='#eef5ef';
-   c.font='700 36px system-ui, sans-serif';
-   c.textAlign='center';
-   c.textBaseline='middle';
-   c.fillText(
-    view.drawerId===this.me
-     ?'Prep timer running — share camera below or switch to Draw'
-     :'Waiting for the performer to start…',
-    BOARD.width/2,BOARD.height/2,
-   );
+   c.fillStyle='#eef5ef';c.textAlign='center';c.textBaseline='middle';
+   const mine=view.drawerId===this.me,who=view.players.find(p=>p.id===view.drawerId)?.name??'The performer';
+   c.font="400 58px 'Lilita One', system-ui, sans-serif";c.fillText(mine?'The stage is yours':`${who} is getting ready`,BOARD.width/2,300);
+   c.font="600 31px 'Figtree Variable', system-ui, sans-serif";c.fillStyle='#b9d0cd';
+   c.fillText(mine?'Share your camera to start, or draw your turn instead.':'The clock starts when the camera is on.',BOARD.width/2,366);
   }
  }
 
@@ -220,6 +226,11 @@ export class StageController{
 
  frame(nowPerf:number){
   if(this.view&&this.view.stage&&this.view.stage.mode!=='draw'&&(this.view.phase==='drawing'||this.view.phase==='reveal')){
+   if(this.view.stage.mode==='sculpt'&&!this.draggingClay){
+    // The sculptor needs room to add things; everybody else gets a closer look.
+    const mine=this.view.phase==='drawing'&&this.view.drawerId===this.me,wanted=Math.min(fitZoom(mine?this.clay:this.view.stage.clay),mine?1.3:2);
+    this.zoom+=(wanted-this.zoom)*.09;
+   }
    this.paintMode(this.ctx,this.view,false,Date.now());
   }
   if(this.previewOpen){
@@ -279,7 +290,7 @@ export class StageController{
   }catch{
    if(gen!==this.camGen)return;
    this.stopCamera();
-   this.notice('Camera permission declined or unavailable. You can still act without camera or skip.',4000);
+   this.notice('Camera permission declined or unavailable. You can draw your turn instead.',4000);
   }
  }
 
@@ -346,14 +357,10 @@ export class StageController{
   const box=this.canvas.getBoundingClientRect();
   const cx=((e.clientX-box.left)/box.width)*BOARD.width;
   const cy=((e.clientY-box.top)/box.height)*BOARD.height;
-  const rawX=50+(cx-BOARD.width/2)/9.8-this.dragOffsetX;
-  const rawY=(cy-96)/5.22-this.dragOffsetY;
-  // Geometry-aware grounding snap right onto the wooden pottery platter!
-  const groundY=groundYFor(active);
-  const clampedY=Math.max(6,Math.min(groundY,Math.round(rawY)));
+  const {x,y}=onPlane(cx,cy,active.z,this.zoom),ground=groundYFor(active),wanted=Math.max(6,Math.min(ground,y-this.dragOffsetY));
   this.updateSelected({
-   x:Math.max(6,Math.min(94,Math.round(rawX))),
-   y:Math.abs(clampedY-groundY)<=3?groundY:clampedY,
+   x:Math.max(6,Math.min(94,Math.round((x-this.dragOffsetX)*10)/10)),
+   y:ground-wanted<=2.5?ground:Math.round(wanted*10)/10,
   },syncNow);
  }
 
@@ -373,18 +380,17 @@ export class StageController{
    const box=this.canvas.getBoundingClientRect();
    const cx=((e.clientX-box.left)/box.width)*BOARD.width;
    const cy=((e.clientY-box.top)/box.height)*BOARD.height;
-   const hit=hitTestClay(this.clay,cx,cy,0);
+   const hit=pick(this.clay,cx,cy,this.zoom);
    if(hit<0)return;
    this.selectedClay=hit;
    this.renderControls();
    const piece=this.clay[hit];
    if(!piece)return;
-   const ptrX=50+(cx-BOARD.width/2)/9.8;
-   const ptrY=(cy-96)/5.22;
+   const grabbed=onPlane(cx,cy,piece.z,this.zoom);
    this.dragStartX=e.clientX;
    this.dragStartY=e.clientY;
-   this.dragOffsetX=ptrX-piece.x;
-   this.dragOffsetY=ptrY-piece.y;
+   this.dragOffsetX=grabbed.x-piece.x;
+   this.dragOffsetY=grabbed.y-piece.y;
    this.dragMoved=false;
    this.canvas.setPointerCapture(e.pointerId);
    this.draggingClay=true;
@@ -405,32 +411,26 @@ export class StageController{
   });
   this.canvas.addEventListener('pointercancel',()=>{this.draggingClay=false;this.dragMoved=false;});
 
-  // Sculpt shape add buttons — stack tightly grounded directly on the wooden turntable surface!
+  // A new piece comes down on whatever is in the middle.
   for(const shape of CLAY_SHAPES){
-   const btn=$(`clay-add-${shape}`);
-   btn.onclick=()=>{
+   $(`clay-add-${shape}`).onclick=()=>{
     if(this.clay.length>=CLAY_LIMIT)return;
-    const count=this.clay.length;
-    this.selectedClay=count;
-    const color=count%CLAY_COLORS.length;
-    const size=shape==='ball'?13:11;
-    const prev=this.clay[count-1];
-    const halfH=(s:ClayShape,sz:number)=>s==='roll'?sz*0.36:s==='block'?sz*0.64:sz*0.80;
-    const basePiece={shape:shape as ClayShape,color,x:50,y:80,z:0,size,stretch:100,angle:0};
-    const y=prev
-     ?Math.max(18,Math.round(prev.y-halfH(prev.shape,prev.size)-halfH(shape as ClayShape,size)+2))
-     :groundYFor(basePiece);
-    this.commitClay([...this.clay,{...basePiece,y}],true,false);
+    const next=[...this.clay,{shape:shape as ClayShape,color:this.clayColor,x:50,y:6,z:0,size:shape==='ball'?13:shape==='roll'?11:14,stretch:100,angle:0}];
+    this.selectedClay=next.length-1;
+    next[this.selectedClay].y=drop(next,this.selectedClay);
+    this.commitClay(next,true,false);
    };
   }
+  $('clay-drop').onclick=()=>this.updateSelected({y:drop(this.clay,this.selectedClay)},true,true);
   $<HTMLSelectElement>('clay-piece').onchange=e=>{
    this.selectedClay=Number((e.target as HTMLSelectElement).value);
    this.renderControls();
   };
-  $<HTMLSelectElement>('clay-color').replaceChildren(
-   ...CLAY_COLOR_NAMES.map((name,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=name;return o;}),
-  );
-  $<HTMLSelectElement>('clay-color').onchange=e=>this.updateSelected({color:Number((e.target as HTMLSelectElement).value)},true,true);
+  $('clay-color').replaceChildren(...CLAY_COLORS.map((color,i)=>{
+   const swatch=document.createElement('button');swatch.type='button';swatch.style.setProperty('--c',color);swatch.setAttribute('aria-label',CLAY_COLOR_NAMES[i]);
+   swatch.onclick=()=>{this.clayColor=i;if(this.clay.length)this.updateSelected({color:i},true,true);else this.renderControls();};
+   return swatch;
+  }));
   $('clay-remove').onclick=()=>{
    const next=this.clay.filter((_,i)=>i!==this.selectedClay);
    this.selectedClay=Math.max(0,Math.min(this.selectedClay,next.length-1));
@@ -494,27 +494,27 @@ export class StageController{
   if(cameoHuman){
    const aiSeat=v?.players.find(p=>p.kind==='ai');
    const audience=aiSeat&&v?.aiVideoReady
-    ?`seated players and ${aiSeat.name} (live stage video)`
+    ?`the players in this room and ${aiSeat.name}`
     :aiSeat&&v?.aiProvider==='mock-stand-in'
-     ?'seated players (Mock Stand-in does not receive camera video)'
+     ?'the players in this room (the Mock Stand-in gets no video)'
      :v?.aiVideoReady&&!v.settings.aiPlays
-      ?'seated players only (unseated AI video paused)'
-      :'seated players in this room';
+      ?'the players in this room, not the AI'
+      :'the players in this room';
    const btn=$<HTMLButtonElement>('cam-toggle');
    const skipBtn=$<HTMLButtonElement>('cam-ready-skip');
    btn.hidden=!isPerformer;
-   btn.textContent=this.camState==='on'?'Stop camera':this.camState==='asking'?'Cancel camera request':'Share camera for this act';
+   btn.textContent=this.camState==='on'?'Stop camera':this.camState==='asking'?'Cancel camera request':'Share camera';
    btn.className=this.camState==='on'?'btn danger':'btn primary';
    skipBtn.hidden=!(isPerformer&&this.camState==='off');
    const ind=$('cam-indicator');
    ind.classList.toggle('live',this.camState==='on'||Boolean(stage?.cameraActive));
    ind.textContent=this.camState==='on'
-    ?`● CAMERA LIVE · shared with ${audience} (video only, no audio, never recorded)`
+    ?`● CAMERA LIVE · ${audience} can see you. No sound, nothing recorded.`
     :isPerformer
-     ?`Prep timer active (45s). Opting in shares video-only frames with ${audience} (never recorded), or switch to Draw.`
+     ?`Your camera would go to ${audience}. Video only, never recorded, and it stops when the turn ends.`
      :stage?.cameraActive
-      ?'● Performer camera live · watch the stage and guess!'
-      :'Waiting for the performer to share their camera (or switch to Draw)…';
+      ?'● Camera live. What are they doing?'
+      :'They can share a camera, or draw instead.';
   }
 
   // Sculpt workbench bar
@@ -531,18 +531,21 @@ export class StageController{
     spinBtn.textContent=this.clayPreviewSpin?'Stop spin':'Preview spin';
     const hasPieces=this.clay.length>0;
     $('sculpt-edit').hidden=!hasPieces;
+    $('clay-hint').hidden=hasPieces;
     if(hasPieces){
      this.selectedClay=Math.max(0,Math.min(this.selectedClay,this.clay.length-1));
      const sel=$<HTMLSelectElement>('clay-piece');
      sel.replaceChildren(...this.clay.map((p,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=`#${i+1} ${p.shape}`;return o;}));
      sel.value=String(this.selectedClay);
      const activePiece=this.clay[this.selectedClay];
-     $<HTMLSelectElement>('clay-color').value=String(activePiece.color);
+     this.clayColor=activePiece.color;
+     $('clay-drop').hidden=!floating(this.clay).includes(this.selectedClay);
      $<HTMLInputElement>('clay-size').value=String(activePiece.size);
      $<HTMLInputElement>('clay-stretch').value=String(activePiece.stretch);
      $<HTMLInputElement>('clay-z').value=String(activePiece.z);
      $<HTMLInputElement>('clay-angle').value=String(activePiece.angle);
     }
+    [...$('clay-color').children].forEach((swatch,i)=>swatch.setAttribute('aria-pressed',String(i===this.clayColor)));
    }
   }
  }
