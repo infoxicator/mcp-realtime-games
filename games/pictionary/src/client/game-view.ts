@@ -177,7 +177,7 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
     $<HTMLInputElement>('mcp-url').value=new URL(m.joinUrl).origin+'/mcp';
     if(host&&(line.connected||gptLive?.active||mockStandIn?.active))room.send({t:'video',connected:true,provider});
     else if(host)page.askForVoice?.();
-    setView(m.view);
+    setView(m.view,true);
     break;
    case 'view':setView(m.view);break;
    case 'edit':if(m.turn===shownTurn)board.edit(m.diff);break;
@@ -236,7 +236,8 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
   box.hidden=!problem;
  }
 
- function setView(next:View){
+ /** `loaded`: the board already shows this view's marks. */
+ function setView(next:View,loaded=false){
   clock=next.now-Date.now();
   const before=view;view=next;
   if(next.aiProvider!=='none')provider=next.aiProvider;
@@ -245,7 +246,9 @@ export function mountGame(access:RoomAccess,page:HostPage={}){
    if(was!==undefined&&p.score>was)gains.set(p.id,{points:p.score-was,at:performance.now()});
   }
   stageView.setView(next,me,clock);
-  if(next.turn!==shownTurn){
+  // Every game counts its turns from 1, so a new game can start on the number that the last one ended on.
+  const newGame=!loaded&&next.phase==='drawing'&&before?.phase==='finished';
+  if(next.turn!==shownTurn||newGame){
    shownTurn=next.turn;board.reset([]);
    $('shouts').replaceChildren();
    $<HTMLInputElement>('lock-text').value='';

@@ -75,8 +75,12 @@ test('a game in ChatGPT: attach, see the canvas in Voice, guess in the call, and
 
   // The user attaches it, starts Voice, and lets the game speak first.
   await page.evaluate(()=>(window as any).startVoice());
-  if(await hud.locator('#pill').isVisible())await hud.locator('#pill').click();
-  await hud.locator('#btn-signal-attach').click();
+  // The extension may open its panel by itself, and then the pill goes away.
+  const attach=hud.locator('#btn-signal-attach');
+  await expect(async()=>{
+   if(!await attach.isVisible())await hud.locator('#pill').click({timeout:500});
+   await attach.click({timeout:1000});
+  }).toPass({timeout:15_000});
   await expect(app.locator('#step-video')).toHaveClass(/done/,{timeout:15_000});
   // What this game sends. ChatGPT's own encoder then chooses the size for its call.
   const received=()=>hud.locator('#mcp-channels-hud-video').evaluate((v:HTMLVideoElement)=>[v.videoWidth,v.videoHeight]);

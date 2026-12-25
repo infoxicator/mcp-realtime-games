@@ -146,7 +146,6 @@ export default {
     const info=await room(env,code).info();
     return info?json(info):json({error:'No room has this code.'},404);
    }
-   if(url.searchParams.has('host'))await pointer(env,await networkName(request.headers)).set(code);
    return room(env,code).fetch(request);
   }
   if(path==='/mcp')return mcp(request,env,origin);

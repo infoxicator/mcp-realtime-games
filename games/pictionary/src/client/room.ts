@@ -12,7 +12,7 @@ export function connectRoom(access:RoomAccess,on:{message:(message:ServerMessage
  let ws:WebSocket|undefined,tries=0,closed=false,timer:ReturnType<typeof setTimeout>|undefined,token=store.get('token:'+access.code);
  function open(){
   clearTimeout(timer);
-  const url=`${access.origin.replace(/^http/,'ws')}/api/rooms/${access.code}/ws${access.hostKey?'?host':''}`;
+  const url=`${access.origin.replace(/^http/,'ws')}/api/rooms/${access.code}/ws`;
   const socket=ws=new WebSocket(url);
   let welcomed=false;
   socket.onopen=()=>socket.send(JSON.stringify({t:'hello',name:access.name,...(token?{token}:{}),...(access.hostKey?{hostKey:access.hostKey}:{})} satisfies ClientMessage));
