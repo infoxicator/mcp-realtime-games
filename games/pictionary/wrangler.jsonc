@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "doodle-duplex",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-13",
+  "compatibility_flags": ["nodejs_compat"],
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/mcp", "/health"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {"name": "ROOMS", "class_name": "DoodleRoom"},
+      {"name": "POINTERS", "class_name": "Pointer"}
+    ]
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["DoodleRoom", "Pointer"]}],
+  "ratelimits": [
+    {"name": "ROOM_CREATION", "namespace_id": "1794564701", "simple": {"limit": 20, "period": 60}},
+    // Room codes are short, so limit how fast one address can try them.
+    {"name": "ROOM_LOOKUP", "namespace_id": "1794564702", "simple": {"limit": 60, "period": 60}}
+  ],
+  "observability": {"enabled": true, "head_sampling_rate": 0.1}
+}

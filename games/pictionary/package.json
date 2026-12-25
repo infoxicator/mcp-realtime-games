@@ -1,0 +1,49 @@
+{
+  "name": "doodle-duplex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Five-mode MCP Realtime party game (Draw, Cameo, Sculpt, Detective, Wordplay) for humans and GPT Live 1.2.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "npm run build && wrangler dev --port 8787",
+    "chatgpt": "NODE_ENV=development vite build && node scripts/chatgpt.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "smoke:live": "npm run build && node scripts/live-smoke.mjs",
+    "worker:check": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "verify": "npm run typecheck && npm test && npm run test:e2e && npm run worker:check"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/lilita-one": "^5.3.1",
+    "@mcp-realtime/ext-realtime": "file:vendor/mcp-realtime-ext-realtime-0.1.0.tgz",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@tldraw/tlschema": "^5.7.0",
+    "@tldraw/utils": "^5.7.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tldraw": "^5.7.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261113.1",
+    "@playwright/test": "^1.56.1",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "uqr": "^0.1.3",
+    "vite": "^7.2.2",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^4.0.8",
+    "wrangler": "^4.162.0"
+  }
+}

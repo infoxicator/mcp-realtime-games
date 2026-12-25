@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "lib": ["ES2023", "DOM", "DOM.Iterable"], "jsx": "react-jsx", "module": "ESNext", "moduleResolution": "Bundler",
+    "strict": true, "noEmit": true, "skipLibCheck": true, "noUnusedLocals": true, "types": ["vite/client", "node"], "resolveJsonModule": true
+  },
+  "include": ["src", "test", "e2e", "*.ts", "worker/game.ts", "worker/words.ts", "worker/drawing.ts", "worker/prompts.ts", "worker/shapes.ts"]
+}
