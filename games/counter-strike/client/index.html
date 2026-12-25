@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BREACHPOINT · Live-Moddable Tactical FPS + AI Teammate</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <canvas id="game-canvas" aria-label="Breachpoint 3D Arena"></canvas>
+
+  <!-- Flashbang, Damage & Scope Overlays -->
+  <div id="flash-overlay" aria-hidden="true"></div>
+  <div id="scope-overlay" hidden aria-hidden="true">
+    <div class="scope-ring"></div>
+    <div class="scope-h"></div>
+    <div class="scope-v"></div>
+  </div>
+  <div id="damage-vignette" aria-hidden="true"></div>
+  <div id="damage-arc" hidden aria-hidden="true"></div>
+
+  <!-- Live Tactical HUD -->
+  <div id="hud" hidden>
+    <canvas id="minimap" width="184" height="184"></canvas>
+
+    <div id="top-bar">
+      <div class="score-pill wardens">
+        <span class="team-tag">WARDENS</span>
+        <strong id="score-wardens">0</strong>
+      </div>
+      <div class="clock-pill">
+        <strong id="match-clock">12:00</strong>
+        <span id="match-meta">SUNFALL · TDM TO 40</span>
+      </div>
+      <div class="score-pill raiders">
+        <strong id="score-raiders">0</strong>
+        <span class="team-tag">RAIDERS</span>
+      </div>
+    </div>
+
+    <div id="mod-chips" aria-label="Active Live Mods"></div>
+    <div id="mod-toast" hidden role="status"></div>
+    <div id="bomb-banner" hidden role="status"></div>
+    <div id="interact-prompt" hidden role="status"></div>
+
+    <ul id="kill-feed"></ul>
+    <ul id="radio-feed"></ul>
+
+    <div id="crosshair" aria-hidden="true">
+      <span class="ch-l"></span><span class="ch-r"></span>
+      <span class="ch-t"></span><span class="ch-b"></span>
+      <span id="hitmarker" hidden></span>
+    </div>
+
+    <div id="respawn-banner" hidden></div>
+
+    <div id="hud-bottom-left">
+      <div class="stat-card">
+        <span class="stat-label">HP</span>
+        <strong id="hud-hp">100</strong>
+        <span class="stat-sub">ARM <b id="hud-armor">100</b></span>
+      </div>
+      <div class="zone-card">
+        <span id="hud-zone">WARDENS SPAWN</span>
+        <span id="hud-ai-status">AGENT-1 [AUTOPILOT]: Ready</span>
+      </div>
+    </div>
+
+    <div id="hud-bottom-right">
+      <div class="weapon-card">
+        <strong id="hud-weapon">M4A1-S PHANTOM</strong>
+        <span id="hud-ammo">30 / 30</span>
+      </div>
+      <div class="controls-hint">
+        <span><kbd>B</kbd> Weapons</span>
+        <span><kbd id="hud-nade-key">G</kbd> <em id="hud-nade-type">Frag</em> <b id="hud-nade-cd">RDY</b></span>
+        <span><kbd>F</kbd> Smoke</span>
+        <span><kbd>M</kbd> Mods</span>
+        <span><kbd>Esc</kbd> Menu</span>
+      </div>
+    </div>
+
+    <aside id="ai-trace-panel" hidden>
+      <div class="panel-title">ChatGPT (AGENT-1) Live MCP Actions</div>
+      <ol id="ai-trace-list"></ol>
+    </aside>
+  </div>
+
+  <!-- Mod console (M) -->
+  <section id="mod-console" class="modal" hidden aria-label="Change the game">
+    <div class="modal-card mod-card">
+      <div class="modal-head">
+        <h2>Change the game</h2>
+        <button id="close-mod" type="button" class="btn-ghost">Close <kbd>M</kbd></button>
+      </div>
+
+      <form id="mod-form" class="mod-input-row">
+        <input id="mod-input" type="text" autocomplete="off" aria-label="Describe a change" placeholder="Build a ramp here and give me a rocket launcher" />
+        <button type="submit" class="btn-primary">Apply</button>
+      </form>
+      <div id="mod-feedback" class="feedback" role="status"></div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="presets" aria-controls="tab-presets" aria-selected="true">Presets</button>
+        <button type="button" role="tab" data-tab="sky" aria-controls="tab-sky" aria-selected="false">Sky</button>
+        <button type="button" role="tab" data-tab="build" aria-controls="tab-build" aria-selected="false">Build</button>
+        <button type="button" role="tab" data-tab="history" aria-controls="tab-history" aria-selected="false">History</button>
+      </div>
+
+      <div id="tab-presets" class="tab-panel" role="tabpanel">
+        <button type="button" data-preset="classic">Classic</button>
+        <button type="button" data-preset="moon_snipers">Moon Snipers</button>
+        <button type="button" data-preset="instagib_neon">Instagib</button>
+        <button type="button" data-preset="rocket_arena">Rocket Arena</button>
+        <button type="button" data-preset="grenade_chaos">Grenade Chaos</button>
+        <button type="button" data-preset="juggernaut_night">Night Ops</button>
+        <button type="button" data-preset="speed_shotguns">Fast Shotguns</button>
+      </div>
+      <div id="tab-sky" class="tab-panel" role="tabpanel" hidden>
+        <button type="button" data-atmo="sunfall">Day</button>
+        <button type="button" data-atmo="sunset">Sunset</button>
+        <button type="button" data-atmo="night_ops">Night</button>
+        <button type="button" data-atmo="cyber_neon">Neon</button>
+        <button type="button" data-atmo="sandstorm">Sandstorm</button>
+      </div>
+      <div id="tab-build" class="tab-panel" role="tabpanel" hidden>
+        <label class="wide">
+          <span>Place it</span>
+          <select id="spawn-zone">
+            <option value="CROSSHAIR" selected>Where I'm aiming</option>
+            <option value="MID">Mid</option>
+            <option value="A_SITE">Bombsite A</option>
+            <option value="B_SITE">Bombsite B</option>
+            <option value="CATWALK">A Balcony</option>
+            <option value="LONG_A">Long A</option>
+            <option value="TUNNELS">B Tunnels</option>
+          </select>
+        </label>
+        <button type="button" data-spawn="ramp">Ramp</button>
+        <button type="button" data-spawn="stairs">Stairs</button>
+        <button type="button" data-spawn="platform">Platform</button>
+        <button type="button" data-spawn="jump_pad">Trampoline</button>
+        <button type="button" data-spawn="heal_zone">Heal Zone</button>
+        <button type="button" data-spawn="turret">Turret</button>
+        <button type="button" data-spawn="explosive_barrel">Barrel</button>
+        <button type="button" data-spawn="crate">Crate</button>
+        <button type="button" data-spawn="wall">Wall</button>
+      </div>
+      <div id="tab-history" class="tab-panel" role="tabpanel" hidden>
+        <ol id="mod-history-list" class="history-list wide"></ol>
+      </div>
+
+      <div class="mod-footer">
+        <button id="undo-mod-btn" type="button">Undo last</button>
+        <button id="reset-mods-btn" type="button" class="btn-danger">Reset all</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Weapons (B) -->
+  <section id="buy-menu" class="modal" hidden aria-label="Weapons">
+    <div class="modal-card buy-card">
+      <div class="modal-head">
+        <h2>Weapons</h2>
+        <button id="close-buy" type="button" class="btn-ghost">Close <kbd>B</kbd></button>
+      </div>
+      <div class="weapon-grid">
+        <button type="button" data-weapon="rifle"><kbd>1</kbd><strong>AK-47</strong><span>Hard-hitting rifle</span></button>
+        <button type="button" data-weapon="carbine"><kbd>2</kbd><strong>M4A1-S</strong><span>Fast, accurate rifle</span></button>
+        <button type="button" data-weapon="sniper"><kbd>3</kbd><strong>AWP</strong><span>One-shot sniper</span></button>
+        <button type="button" data-weapon="shotgun"><kbd>4</kbd><strong>Nova</strong><span>Close-range shotgun</span></button>
+        <button type="button" data-weapon="deagle"><kbd>5</kbd><strong>Desert Eagle</strong><span>Heavy pistol</span></button>
+        <button type="button" data-weapon="rocket_launcher"><kbd>6</kbd><strong>RPG-7</strong><span>Explosive rockets</span></button>
+        <button type="button" data-weapon="laser_blade"><kbd>7</kbd><strong>Plasma Katana</strong><span>Melee dash</span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scoreboard (Tab) -->
+  <section id="scoreboard" class="modal" hidden aria-label="Scoreboard">
+    <div class="modal-card score-card">
+      <table>
+        <thead><tr><th class="wardens-text">Wardens</th><th>Kills</th><th>Deaths</th><th>Assists</th></tr></thead>
+        <tbody id="sb-wardens"></tbody>
+      </table>
+      <table>
+        <thead><tr><th class="raiders-text">Raiders</th><th>Kills</th><th>Deaths</th><th>Assists</th></tr></thead>
+        <tbody id="sb-raiders"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Main menu / pause menu (Esc) -->
+  <section id="menu-overlay" class="modal" aria-label="Menu">
+    <div class="modal-card menu-card">
+      <h1>BREACHPOINT</h1>
+
+      <div id="identity" class="form-grid">
+        <label>
+          <span>Name</span>
+          <input id="player-name" type="text" maxlength="20" value="Operator" />
+        </label>
+        <label>
+          <span>Team</span>
+          <select id="player-team">
+            <option value="squad" selected>With ChatGPT</option>
+            <option value="balanced">Auto-balance</option>
+            <option value="wardens">Wardens (blue)</option>
+            <option value="raiders">Raiders (orange)</option>
+          </select>
+        </label>
+      </div>
+
+      <button id="play-btn" type="button" class="btn-primary btn-play">Play</button>
+      <div id="pause-actions" class="pause-actions" hidden>
+        <button id="open-mod-btn" type="button">Change the game</button>
+        <button id="restart-btn" type="button">Restart match</button>
+      </div>
+      <div id="menu-error" class="feedback" role="alert"></div>
+
+      <details class="menu-section">
+        <summary>Match options</summary>
+        <div id="match-options" class="form-grid">
+          <label>
+            <span>Mode</span>
+            <select id="setting-mode">
+              <option value="tdm">Team Deathmatch</option>
+              <option value="breach">Plant / Defuse</option>
+            </select>
+          </label>
+          <label>
+            <span>Players per team</span>
+            <select id="setting-bots">
+              <option value="0">No bots</option>
+              <option value="2">2</option>
+              <option value="3" selected>3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </label>
+          <label>
+            <span>Bot skill</span>
+            <select id="setting-skill">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+        </div>
+      </details>
+
+      <details id="settings" class="menu-section">
+        <summary>Controls, sound and voice</summary>
+        <div class="settings-row">
+          <label class="inline-check"><input id="toggle-sfx" type="checkbox" checked /> Sound effects</label>
+          <label class="inline-check"><input id="toggle-ai-log" type="checkbox" /> Show ChatGPT's actions</label>
+        </div>
+        <div class="settings-row">
+          <button id="voice-join-btn" type="button">Join voice chat</button>
+          <button id="voice-mute-btn" type="button" hidden>Mute mic</button>
+          <button id="voice-ai-btn" type="button" hidden>Share ChatGPT's voice</button>
+        </div>
+        <dl class="key-list">
+          <div><dt>Move</dt><dd>W A S D</dd></div>
+          <div><dt>Jump / crouch</dt><dd>Space / Shift</dd></div>
+          <div><dt>Fire / scope</dt><dd>Left / right click</dd></div>
+          <div><dt>Reload</dt><dd>R</dd></div>
+          <div><dt>Weapons</dt><dd>B or 1–7</dd></div>
+          <div><dt>Grenade / smoke</dt><dd>G / F</dd></div>
+          <div><dt>Plant / defuse</dt><dd>E</dd></div>
+          <div><dt>Ping</dt><dd>V</dd></div>
+          <div><dt>Mods</dt><dd>M</dd></div>
+          <div><dt>Scoreboard</dt><dd>Tab</dd></div>
+        </dl>
+      </details>
+
+      <div id="room-bar" class="room-bar">
+        <span>Room <strong id="room-code-display">----</strong></span>
+        <button id="copy-invite-btn" type="button" class="btn-link">Copy invite link</button>
+        <button id="new-room-btn" type="button" class="btn-link">New room</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
