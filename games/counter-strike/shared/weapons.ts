@@ -6,16 +6,17 @@ export interface WeaponSpec {
   shortName: string;
   damage: number;
   headshotMultiplier: number;
-  fireInterval: number; // seconds between shots
+  fireInterval: number;
   magSize: number;
-  reloadTime: number; // seconds
-  spread: number; // radians base bloom
-  recoilPitch: number; // radians kick per shot
+  reloadTime: number;
+  spread: number;
+  recoilPitch: number;
   pellets: number;
-  range: number; // meters
+  range: number;
   automatic: boolean;
   canScope: boolean;
-  movePenalty: number; // 0..1 speed multiplier while holding
+  movePenalty: number;
+  projectile?: "rocket" | "melee";
   accentColor: string;
 }
 
@@ -32,7 +33,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     spread: 0.012,
     recoilPitch: 0.022,
     pellets: 1,
-    range: 90,
+    range: 92,
     automatic: true,
     canScope: false,
     movePenalty: 0.94,
@@ -50,7 +51,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     spread: 0.008,
     recoilPitch: 0.014,
     pellets: 1,
-    range: 90,
+    range: 92,
     automatic: true,
     canScope: false,
     movePenalty: 0.97,
@@ -66,9 +67,9 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     magSize: 5,
     reloadTime: 2.6,
     spread: 0.002,
-    recoilPitch: 0.065,
+    recoilPitch: 0.055,
     pellets: 1,
-    range: 140,
+    range: 145,
     automatic: false,
     canScope: true,
     movePenalty: 0.85,
@@ -84,7 +85,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     magSize: 8,
     reloadTime: 2.0,
     spread: 0.065,
-    recoilPitch: 0.052,
+    recoilPitch: 0.048,
     pellets: 8,
     range: 34,
     automatic: false,
@@ -102,13 +103,51 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     magSize: 7,
     reloadTime: 1.5,
     spread: 0.01,
-    recoilPitch: 0.038,
+    recoilPitch: 0.036,
     pellets: 1,
     range: 75,
     automatic: false,
     canScope: false,
     movePenalty: 1.0,
     accentColor: "#facc15",
+  },
+  rocket_launcher: {
+    id: "rocket_launcher",
+    name: "RPG-7 Sunburst",
+    shortName: "ROCKET",
+    damage: 118,
+    headshotMultiplier: 1.0,
+    fireInterval: 1.35,
+    magSize: 4,
+    reloadTime: 2.4,
+    spread: 0.004,
+    recoilPitch: 0.06,
+    pellets: 1,
+    range: 110,
+    automatic: false,
+    canScope: false,
+    movePenalty: 0.88,
+    projectile: "rocket",
+    accentColor: "#fb923c",
+  },
+  laser_blade: {
+    id: "laser_blade",
+    name: "Plasma Katana",
+    shortName: "BLADE",
+    damage: 120,
+    headshotMultiplier: 1.5,
+    fireInterval: 0.42,
+    magSize: 99,
+    reloadTime: 0.4,
+    spread: 0,
+    recoilPitch: 0.01,
+    pellets: 1,
+    range: 4.5,
+    automatic: false,
+    canScope: false,
+    movePenalty: 1.18,
+    projectile: "melee",
+    accentColor: "#22d3ee",
   },
 };
 
@@ -151,7 +190,7 @@ export const GRENADE_SPECS: Record<GrenadeType, GrenadeSpec> = {
     radius: 6.5,
     maxDamage: 0,
     throwSpeed: 17,
-    smokeDuration: 9.0,
+    smokeDuration: 10.0,
     color: "#94a3b8",
   },
   flash: {

@@ -9,7 +9,7 @@
 <body>
   <canvas id="game-canvas" aria-label="Breachpoint 3D Arena"></canvas>
 
-  <!-- Flashbang & Scope Overlays -->
+  <!-- Flashbang, Damage & Scope Overlays -->
   <div id="flash-overlay" aria-hidden="true"></div>
   <div id="scope-overlay" hidden aria-hidden="true">
     <div class="scope-ring"></div>
@@ -17,6 +17,7 @@
     <div class="scope-v"></div>
   </div>
   <div id="damage-vignette" aria-hidden="true"></div>
+  <div id="damage-arc" hidden aria-hidden="true"></div>
 
   <!-- Live Tactical HUD -->
   <div id="hud" hidden>
@@ -40,6 +41,7 @@
     <div id="mod-chips" aria-label="Active Live Mods"></div>
     <div id="mod-toast" hidden role="status"></div>
     <div id="bomb-banner" hidden role="status"></div>
+    <div id="interact-prompt" hidden role="status"></div>
 
     <ul id="kill-feed"></ul>
     <ul id="radio-feed"></ul>
@@ -60,7 +62,7 @@
       </div>
       <div class="zone-card">
         <span id="hud-zone">WARDENS SPAWN</span>
-        <span id="hud-ai-status">AGENT-1 [AI]: Ready</span>
+        <span id="hud-ai-status">AGENT-1 [AUTOPILOT]: Ready</span>
       </div>
     </div>
 
@@ -73,25 +75,24 @@
         <span><kbd>B</kbd> Loadout</span>
         <span><kbd id="hud-nade-key">G</kbd> <em id="hud-nade-type">Frag</em> <b id="hud-nade-cd">RDY</b></span>
         <span><kbd>M</kbd> Live Mod</span>
-        <span><kbd>V</kbd> Ping</span>
+        <span><kbd>V</kbd> Squad Ping</span>
         <span><kbd>Esc</kbd> Menu</span>
       </div>
     </div>
 
-    <!-- Collapsible AI Action Trace -->
     <aside id="ai-trace-panel" hidden>
       <div class="panel-title">ChatGPT (AGENT-1) Live MCP Actions</div>
       <ol id="ai-trace-list"></ol>
     </aside>
   </div>
 
-  <!-- Live Mod Console (press M anytime mid-match!) -->
+  <!-- Composable Live Mod Console (press M anytime mid-match!) -->
   <section id="mod-console" class="modal" hidden aria-label="Live Game Modifier">
     <div class="modal-card mod-card">
       <div class="modal-head">
         <div>
           <h2>LIVE GAME MODIFIER</h2>
-          <p>Change rules, physics, lighting, or spawn 3D objects live for every player — or ask ChatGPT in Voice!</p>
+          <p>Compose rules, personal weapons, ramps/stairs at your crosshair, lighting, or gadgets live — or ask ChatGPT in Voice!</p>
         </div>
         <button id="close-mod" type="button" class="btn-ghost">Resume (M)</button>
       </div>
@@ -101,7 +102,7 @@
           id="mod-input"
           type="text"
           autocomplete="off"
-          placeholder='Try: "make it so g throws cluster grenades", "low gravity", "night mode", "spawn jump pad mid", "snipers only"'
+          placeholder='Try: "build a ramp here and give me a rocket launcher", "add a trampoline", "make everyone tiny", "remove turrets"'
         />
         <button type="submit" class="btn-accent">Apply Live</button>
       </form>
@@ -114,13 +115,14 @@
             <button type="button" data-preset="classic">Classic Sunfall</button>
             <button type="button" data-preset="moon_snipers">Moon Snipers</button>
             <button type="button" data-preset="instagib_neon">Cyber Instagib</button>
+            <button type="button" data-preset="rocket_arena">Rocket Arena</button>
             <button type="button" data-preset="grenade_chaos">Grenade Chaos</button>
             <button type="button" data-preset="juggernaut_night">Night Ops</button>
             <button type="button" data-preset="speed_shotguns">Hyper Shotguns</button>
           </div>
         </div>
         <div>
-          <h3>Atmosphere (Live Lighting)</h3>
+          <h3>Atmosphere (Smooth Live Transition)</h3>
           <div class="chip-grid">
             <button type="button" data-atmo="sunfall">Sunfall Day</button>
             <button type="button" data-atmo="sunset">Golden Sunset</button>
@@ -130,17 +132,21 @@
           </div>
         </div>
         <div>
-          <h3>Spawn 3D Objects Live</h3>
+          <h3>Build 3D World Objects Live</h3>
           <div class="spawn-row">
             <select id="spawn-zone">
+              <option value="CROSSHAIR" selected>At My Crosshair</option>
               <option value="MID">Mid Courtyard</option>
               <option value="A_SITE">Bombsite A</option>
               <option value="B_SITE">Bombsite B</option>
+              <option value="CATWALK">A Balcony / Catwalk</option>
               <option value="LONG_A">Long A</option>
-              <option value="CATWALK">Catwalk</option>
               <option value="TUNNELS">B Tunnels</option>
             </select>
-            <button type="button" data-spawn="jump_pad">Jump Pad</button>
+            <button type="button" data-spawn="ramp">Walkable Ramp</button>
+            <button type="button" data-spawn="stairs">Roof Stairs</button>
+            <button type="button" data-spawn="platform">Platform</button>
+            <button type="button" data-spawn="jump_pad">Trampoline / Jump Pad</button>
             <button type="button" data-spawn="heal_zone">Heal Zone</button>
             <button type="button" data-spawn="turret">Auto Turret</button>
             <button type="button" data-spawn="explosive_barrel">Explosive Barrel</button>
@@ -148,9 +154,14 @@
             <button type="button" data-spawn="wall">Barrier Wall</button>
           </div>
         </div>
+        <div>
+          <h3>Modification History</h3>
+          <ol id="mod-history-list" class="history-list"></ol>
+        </div>
       </div>
 
       <div class="mod-footer">
+        <button id="undo-mod-btn" type="button" class="btn-small">Undo Last Mod</button>
         <button id="reset-mods-btn" type="button" class="btn-danger">Reset All Mods</button>
       </div>
     </div>
@@ -164,11 +175,13 @@
         <button id="close-buy" type="button" class="btn-ghost">Close (B)</button>
       </div>
       <div class="weapon-grid">
-        <button type="button" data-weapon="rifle"><strong>[1] AK-47 Vandal</strong><span>High-impact assault rifle · 34 DMG / 105 HS</span></button>
+        <button type="button" data-weapon="rifle"><strong>[1] AK-47 Vandal</strong><span>Automatic rifle · 34 DMG / 105 HS</span></button>
         <button type="button" data-weapon="carbine"><strong>[2] M4A1-S Phantom</strong><span>Suppressed precision carbine · Fast ROF</span></button>
-        <button type="button" data-weapon="sniper"><strong>[3] AWP Sunfall</strong><span>Right-click scope · 108 DMG one-shot</span></button>
-        <button type="button" data-weapon="shotgun"><strong>[4] Nova Breacher</strong><span>8-pellet close-quarters devastator</span></button>
-        <button type="button" data-weapon="deagle"><strong>[5] Desert Eagle</strong><span>Heavy tactical hand cannon · 130 HS</span></button>
+        <button type="button" data-weapon="sniper"><strong>[3] AWP Sunfall</strong><span>Semi-auto · Right-click scope · 108 DMG</span></button>
+        <button type="button" data-weapon="shotgun"><strong>[4] Nova Breacher</strong><span>Semi-auto · 8-pellet close-quarters blast</span></button>
+        <button type="button" data-weapon="deagle"><strong>[5] Desert Eagle</strong><span>Semi-auto hand cannon · 130 HS</span></button>
+        <button type="button" data-weapon="rocket_launcher"><strong>[6] RPG-7 Sunburst</strong><span>Explosive rocket projectile + rocket jump</span></button>
+        <button type="button" data-weapon="laser_blade"><strong>[7] Plasma Katana</strong><span>Glowing melee cleave + forward dash lunge</span></button>
       </div>
     </div>
   </section>
@@ -195,7 +208,7 @@
     <div class="modal-card menu-card">
       <div class="brand">
         <h1>BREACHPOINT</h1>
-        <p id="menu-subtitle">Sunfall · Live-Moddable Multiplayer FPS + AI Copilot (Voice &amp; MCP Realtime Vision)</p>
+        <p id="menu-subtitle">Sunfall · Live-Moddable Multiplayer FPS + AI Teammate (Voice &amp; MCP Realtime Vision)</p>
       </div>
 
       <div id="room-bar" class="room-bar">
@@ -212,8 +225,9 @@
         <label>
           <span>Squad</span>
           <select id="player-team">
-            <option value="auto">Auto (Join AGENT-1's Squad)</option>
-            <option value="wardens">Wardens (Blue / AI Default)</option>
+            <option value="squad" selected>Co-op Squad (Play with AGENT-1)</option>
+            <option value="balanced">Auto-Balance (PvP)</option>
+            <option value="wardens">Wardens (Blue)</option>
             <option value="raiders">Raiders (Orange)</option>
           </select>
         </label>
@@ -260,7 +274,7 @@
       <div id="menu-error" class="feedback"></div>
 
       <div class="controls-summary">
-        <strong>Controls:</strong> WASD Move · Mouse Aim (Click to lock) · Left-Click Fire · Right-Click Sniper Scope · Space Jump · Shift Crouch · R Reload · <kbd>G</kbd> Grenade · <kbd>B</kbd> Loadout · <kbd>M</kbd> Live Mod Console · <kbd>V</kbd> Tactical Ping · <kbd>E</kbd> Plant/Defuse · <kbd>Tab</kbd> Scoreboard
+        <strong>Controls:</strong> WASD Move · Mouse Aim (Click to lock) · Left-Click Fire · Right-Click Scope · Space Jump · Shift Crouch · R Reload · <kbd>G</kbd> Grenade · <kbd>B</kbd> / <kbd>1-7</kbd> Loadout · <kbd>M</kbd> Live Mod Console · <kbd>V</kbd> Squad Ping · <kbd>E</kbd> Plant/Defuse · <kbd>Tab</kbd> Scoreboard
       </div>
     </div>
   </section>

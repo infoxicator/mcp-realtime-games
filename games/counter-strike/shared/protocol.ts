@@ -1,8 +1,21 @@
 export const TEAMS = ["wardens", "raiders"] as const;
 export type Team = (typeof TEAMS)[number];
 
-export const WEAPONS = ["rifle", "carbine", "sniper", "shotgun", "deagle"] as const;
+export const TEAM_CHOICES = ["squad", "balanced", "wardens", "raiders"] as const;
+export type TeamChoice = (typeof TEAM_CHOICES)[number];
+
+export const WEAPONS = [
+  "rifle",
+  "carbine",
+  "sniper",
+  "shotgun",
+  "deagle",
+  "rocket_launcher",
+  "laser_blade",
+] as const;
 export type WeaponId = (typeof WEAPONS)[number];
+
+export const STANDARD_WEAPONS: readonly WeaponId[] = ["rifle", "carbine", "sniper", "shotgun", "deagle"];
 
 export const GRENADES = ["frag", "cluster", "smoke", "flash", "impulse"] as const;
 export type GrenadeType = (typeof GRENADES)[number];
@@ -14,6 +27,9 @@ export const TRACER_STYLES = ["classic", "neon_laser", "rainbow", "plasma"] as c
 export type TracerStyle = (typeof TRACER_STYLES)[number];
 
 export const MAP_OBJECT_KINDS = [
+  "ramp",
+  "stairs",
+  "platform",
   "crate",
   "wall",
   "jump_pad",
@@ -56,13 +72,23 @@ export interface Vec3 {
   z: number;
 }
 
+export interface PlayerModOverride {
+  weapon?: WeaponId;
+  moveSpeed?: number;
+  jumpPower?: number;
+  scale?: number;
+  damageMultiplier?: number;
+  infiniteAmmo?: boolean;
+}
+
 export interface GameMods {
-  gravity: number; // 0.15..2.5 (1.0 default)
-  moveSpeed: number; // 0.5..2.5 (1.0 default)
-  jumpPower: number; // 0.5..3.0 (1.0 default)
+  gravity: number; // 0.15..2.5
+  moveSpeed: number; // 0.5..2.5
+  jumpPower: number; // 0.5..3.0
+  playerScale: number; // 0.35..2.2
   bunnyHop: boolean;
-  damageMultiplier: number; // 0.25..5.0 (1.0 default)
-  fireRateMultiplier: number; // 0.5..4.0 (1.0 default)
+  damageMultiplier: number; // 0.25..5.0
+  fireRateMultiplier: number; // 0.5..4.0
   infiniteAmmo: boolean;
   noRecoil: boolean;
   headshotsOnly: boolean;
@@ -71,7 +97,7 @@ export interface GameMods {
   grenadesEnabled: boolean;
   grenadeKey: string; // single uppercase letter, default "G"
   grenadeType: GrenadeType;
-  grenadeCooldown: number; // seconds, 1..20
+  grenadeCooldown: number; // 1..20s
   forceWeapon: WeaponId | null;
   bulletTracers: TracerStyle;
   atmosphere: AtmosphereId;
@@ -85,11 +111,18 @@ export interface DynamicMapObject {
   x: number;
   y: number;
   z: number;
+  w: number;
+  h: number;
+  d: number;
+  rotY: number; // radians, for oriented ramps/stairs/walls
+  color?: string;
+  bouncePower?: number;
   team?: Team;
   hp: number;
   maxHp: number;
   createdBy: string;
   zone: ZoneId;
+  spawnedAt: number;
   lastActionAt?: number;
 }
 
@@ -104,9 +137,22 @@ export interface GrenadeEntity {
   vx: number;
   vy: number;
   vz: number;
-  fuseLeft: number; // seconds
+  fuseLeft: number;
   detonated: boolean;
-  smokeLeft: number; // seconds remaining for smoke cloud
+  smokeLeft: number;
+}
+
+export interface RocketEntity {
+  id: string;
+  ownerId: string;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
 }
 
 export interface BombState {
@@ -116,9 +162,20 @@ export interface BombState {
   y: number;
   z: number;
   carrierId: string | null;
-  timer: number; // countdown to detonation
+  carrierName: string | null;
+  timer: number;
   defuseProgress: number; // 0..1
   defuserId: string | null;
+}
+
+export interface LastSeenMarker {
+  playerId: string;
+  name: string;
+  team: Team;
+  x: number;
+  z: number;
+  zone: ZoneId;
+  at: number;
 }
 
 export interface PlayerSnapshot {
@@ -139,21 +196,25 @@ export interface PlayerSnapshot {
   vz: number;
   yaw: number;
   pitch: number;
+  scale: number;
   weapon: WeaponId;
   ammo: number;
   maxAmmo: number;
-  reloading: number; // seconds remaining
-  grenadeCd: number; // seconds remaining
-  respawnIn: number; // seconds remaining
+  reloading: number;
+  grenadeCd: number;
+  respawnIn: number;
   kills: number;
   deaths: number;
   assists: number;
   zone: ZoneId;
   speaking: boolean;
-  flashed: number; // 0..1 flashbang blindness
-  muzzleFlash: number; // 0..1 visual flash
+  flashed: number;
+  muzzleFlash: number;
+  hitFlash: number; // 0..1 visual hit feedback
+  deathTime: number; // seconds since death (for falling animation)
   crouching: boolean;
   scoped: boolean;
+  spotted: boolean; // whether viewer/squad currently sees this player
   aiOrder?: string;
 }
 
@@ -165,6 +226,7 @@ export interface ShotEvent {
   from: Vec3;
   to: Vec3;
   hitPlayerId?: string;
+  hitSurface?: "wall" | "ground" | "player" | "object";
   headshot?: boolean;
   tracer: TracerStyle;
   at: number;
@@ -172,7 +234,7 @@ export interface ShotEvent {
 
 export interface ExplosionEvent {
   id: number;
-  kind: GrenadeType | "barrel" | "bomb";
+  kind: GrenadeType | "barrel" | "bomb" | "rocket";
   x: number;
   y: number;
   z: number;
@@ -222,6 +284,13 @@ export interface ModAnnouncement {
   at: number;
 }
 
+export interface ModHistoryEntry {
+  id: number;
+  by: string;
+  summary: string;
+  at: number;
+}
+
 export interface Trace {
   id: number;
   tool: string;
@@ -243,10 +312,15 @@ export interface Snapshot {
   scores: Record<Team, number>;
   winner: Team | null;
   youId: string | null;
+  aiConnected: boolean;
   cameraMode: CameraMode;
+  damageFromYaw: number | null; // world angle toward last attacker (for directional damage arc)
+  damageFlash: number; // 0..1
   players: PlayerSnapshot[];
+  lastSeen: LastSeenMarker[];
   objects: DynamicMapObject[];
   grenades: GrenadeEntity[];
+  rockets: RocketEntity[];
   bomb: BombState | null;
   mods: GameMods;
   shots: ShotEvent[];
@@ -255,6 +329,7 @@ export interface Snapshot {
   pings: PingEvent[];
   radio: RadioMessage[];
   modFeed: ModAnnouncement[];
+  modHistory: ModHistoryEntry[];
 }
 
 export interface PlayerInput {
@@ -265,9 +340,27 @@ export interface PlayerInput {
   jump: boolean;
   crouch: boolean;
   fire: boolean;
+  firePressed?: boolean;
   reload: boolean;
   scoped: boolean;
   interact: boolean;
+  aimPoint?: Vec3;
+}
+
+export interface SpawnObjectSpec {
+  kind: MapObjectKind;
+  zone?: ZoneId;
+  x?: number;
+  y?: number;
+  z?: number;
+  w?: number;
+  h?: number;
+  d?: number;
+  rotY?: number;
+  color?: string;
+  bouncePower?: number;
+  nearPlayer?: string;
+  atCrosshair?: boolean;
 }
 
 export type AiCommand =
@@ -275,15 +368,17 @@ export type AiCommand =
   | { do: "follow_teammate"; name?: string }
   | { do: "hold_angle"; zone: ZoneId; watchZone?: ZoneId }
   | { do: "engage_combat"; stance: AiStance; targetName?: string }
-  | { do: "throw_grenade"; zone?: ZoneId; kind?: GrenadeType }
+  | { do: "throw_grenade"; zone?: ZoneId; kind?: GrenadeType; x?: number; z?: number }
   | { do: "select_weapon"; weapon: WeaponId }
-  | { do: "ping_callout"; zone: ZoneId; label: string }
-  | { do: "send_radio"; text: string }
+  | { do: "ping_callout"; zone: ZoneId; label: string; x?: number; z?: number }
+  | { do: "send_radio"; text: string; all?: boolean }
   | { do: "set_camera_mode"; mode: CameraMode }
   | { do: "modify_rules"; patch: Partial<GameMods>; summary?: string }
-  | { do: "spawn_object"; kind: MapObjectKind; zone?: ZoneId; x?: number; z?: number }
+  | { do: "modify_player"; playerName?: string; override: PlayerModOverride; summary?: string }
+  | { do: "spawn_object"; spec: SpawnObjectSpec }
   | { do: "clear_objects"; kind?: MapObjectKind }
   | { do: "apply_preset"; preset: string }
+  | { do: "undo_mod" }
   | { do: "reset_mods" };
 
 export interface AiOutcome {
@@ -298,17 +393,18 @@ export interface IceServer {
 }
 
 export type ClientMessage =
-  | { type: "join"; name: string; team?: Team | "auto"; token?: string }
+  | { type: "join"; name: string; team?: TeamChoice; token?: string }
   | { type: "pov"; seat: string }
   | { type: "input"; input: PlayerInput }
   | { type: "weapon"; weapon: WeaponId }
   | { type: "grenade" }
-  | { type: "ping"; label?: string }
-  | { type: "radio"; text: string }
-  | { type: "mod_text"; text: string }
+  | { type: "ping"; label?: string; x?: number; z?: number }
+  | { type: "radio"; text: string; all?: boolean }
+  | { type: "mod_text"; text: string; aimPoint?: Vec3 }
   | { type: "mod_patch"; patch: Partial<GameMods>; summary?: string }
-  | { type: "spawn_object"; kind: MapObjectKind; zone?: ZoneId; x?: number; z?: number }
+  | { type: "spawn_object"; spec: SpawnObjectSpec }
   | { type: "apply_preset"; preset: string }
+  | { type: "undo_mod" }
   | { type: "reset_mods" }
   | { type: "start"; mode?: GameMode; botsPerTeam?: number; botSkill?: BotSkill }
   | { type: "switch_team"; team: Team }
@@ -318,7 +414,7 @@ export type ClientMessage =
   | { type: "rtc"; to: string; signal: unknown };
 
 export type ServerMessage =
-  | { type: "welcome"; playerId: string; token: string; room: string }
+  | { type: "welcome"; playerId: string; token: string; room: string; team: Team }
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "stream-offer"; id: string; sdp: string; iceServers?: IceServer[] }
   | { type: "trace"; trace: Trace }

@@ -1,4 +1,4 @@
-import { ZONE_DEFS } from "../shared/map";
+import { BOMB_SITES, ZONE_DEFS } from "../shared/map";
 import { activeModChips } from "../shared/mods";
 import {
   AI_PLAYER_ID,
@@ -7,7 +7,8 @@ import {
   type MapObjectKind,
   type ServerMessage,
   type Snapshot,
-  type Team,
+  type TeamChoice,
+  type Vec3,
   type WeaponId,
   type ZoneId,
 } from "../shared/protocol";
@@ -47,11 +48,14 @@ let pitch = 0;
 let yawSynced = false;
 const keys = new Set<string>();
 let mouseFire = false;
+let mouseFirePressed = false;
 let mouseScope = false;
+let lastAimPoint: Vec3 | undefined;
 
 let lastShotAudioId = 0;
 let lastExpAudioId = 0;
 let lastModAudioId = 0;
+let lastStepAt = 0;
 let lastHp = 100;
 let hitmarkerUntil = 0;
 let modToastUntil = 0;
@@ -65,7 +69,7 @@ const voice = createSquadVoice({
 
 function renderVoiceButtons() {
   $("voice-join-btn").textContent = voice.on
-    ? `Leave Voice (${voice.connected} connected)`
+    ? `Leave Squad Voice (${voice.connected} connected)`
     : "Join Squad Voice";
   $("voice-mute-btn").hidden = !voice.on;
   $("voice-mute-btn").textContent = voice.muted ? "Unmute Mic" : "Mute Mic";
@@ -74,11 +78,34 @@ function renderVoiceButtons() {
 }
 
 function isAnyModalOpen(): boolean {
-  return (
-    !$("menu-overlay").hidden ||
-    !$("mod-console").hidden ||
-    !$("buy-menu").hidden
-  );
+  return !$("menu-overlay").hidden || !$("mod-console").hidden || !$("buy-menu").hidden;
+}
+
+/** P0 FIX: immediately flush neutral inputs when opening ANY modal so movement/firing never stick! */
+function releaseAllInputs() {
+  keys.clear();
+  mouseFire = false;
+  mouseFirePressed = false;
+  mouseScope = false;
+  if (deployed && link) {
+    link.send({
+      type: "input",
+      input: {
+        forward: 0,
+        right: 0,
+        yaw,
+        pitch,
+        jump: false,
+        crouch: false,
+        fire: false,
+        firePressed: false,
+        reload: false,
+        scoped: false,
+        interact: false,
+        aimPoint: lastAimPoint,
+      },
+    });
+  }
 }
 
 function closeSubModals() {
@@ -91,7 +118,7 @@ function requestLock() {
   try {
     canvas.requestPointerLock?.();
   } catch {
-    // Fallback mouse aiming still works if pointer lock is blocked
+    // Fallback mouse aiming still works
   }
 }
 
@@ -120,7 +147,7 @@ async function connectToRoom(code: string) {
 
 function sendJoin() {
   const name = ($<HTMLInputElement>("player-name").value || "Operator").trim();
-  const team = $<HTMLSelectElement>("player-team").value as Team | "auto";
+  const team = $<HTMLSelectElement>("player-team").value as TeamChoice;
   link?.send({ type: "join", name, team, token: myToken });
 }
 
@@ -166,16 +193,36 @@ function processAudioAndEvents(snap: Snapshot) {
       setTimeout(() => ($("damage-vignette").style.opacity = "0"), 180);
     }
     lastHp = me.hp;
+
+    // Spatial footsteps while running on ground
+    const speed = Math.hypot(me.vx, me.vz);
+    if (me.alive && speed > 1.8 && Math.abs(me.vy) < 0.2 && performance.now() - lastStepAt > 360) {
+      lastStepAt = performance.now();
+      audio.playFootstep(0.055);
+    }
   }
 
   for (const s of snap.shots) {
     if (s.id <= lastShotAudioId) continue;
     lastShotAudioId = s.id;
     const isMe = s.shooterId === myId;
-    audio.playShot(s.weapon, isMe ? 0.3 : 0.1);
+    const dist = me ? Math.hypot(s.from.x - me.x, s.from.z - me.z) : 10;
+    const vol = isMe ? 0.3 : Math.max(0.03, 0.22 / (1 + dist * 0.08));
+    audio.playShot(s.weapon, vol);
+
+    // Apply real recoil kick to local player aim (unless noRecoil mod is enabled!)
+    if (isMe && !snap.mods.noRecoil) {
+      const spec = WEAPON_SPECS[s.weapon];
+      pitch = Math.min(1.38, pitch + spec.recoilPitch * (me?.scoped ? 0.5 : 1.0));
+      yaw += (Math.random() - 0.5) * spec.recoilPitch * 0.45;
+    }
+
     if (isMe && s.hitPlayerId) {
       audio.playHit(Boolean(s.headshot));
       hitmarkerUntil = performance.now() + 180;
+    } else if (s.hitSurface === "wall" || s.hitSurface === "ground") {
+      const impDist = me ? Math.hypot(s.to.x - me.x, s.to.z - me.z) : 20;
+      if (impDist < 16) audio.playImpact(0.07 * (1 - impDist / 16));
     }
   }
 
@@ -209,7 +256,6 @@ function updateHud(snap: Snapshot) {
       ? `${snap.winner?.toUpperCase() ?? "DRAW"} WIN`
       : `SUNFALL · ${snap.mode === "tdm" ? `TDM TO ${snap.targetKills}` : `BREACH R${snap.round}`}`;
 
-  // Mod chips
   const chips = activeModChips(snap.mods);
   const chipsEl = $("mod-chips");
   chipsEl.innerHTML = "";
@@ -221,31 +267,71 @@ function updateHud(snap: Snapshot) {
 
   if (performance.now() > modToastUntil) $("mod-toast").hidden = true;
 
-  // Bomb status banner
+  const me = snap.players.find((p) => p.id === myId);
+  const ai = snap.players.find((p) => p.id === AI_PLAYER_ID);
+
+  // Bomb HUD + interactive plant/defuse prompt
   const bombBanner = $("bomb-banner");
-  if (snap.bomb && snap.bomb.status === "planted") {
-    bombBanner.hidden = false;
-    bombBanner.textContent = `⚠ CHARGE PLANTED AT SITE ${snap.bomb.site} · ${Math.ceil(snap.bomb.timer)}s ${
-      snap.bomb.defuseProgress > 0 ? `(DEFUSING ${Math.round(snap.bomb.defuseProgress * 100)}%)` : ""
-    }`;
+  const interactEl = $("interact-prompt");
+  interactEl.hidden = true;
+
+  if (snap.bomb) {
+    if (snap.bomb.status === "planted") {
+      bombBanner.hidden = false;
+      bombBanner.textContent = `⚠ CHARGE PLANTED AT SITE ${snap.bomb.site} · ${Math.ceil(snap.bomb.timer)}s ${
+        snap.bomb.defuseProgress > 0 ? `(DEFUSING ${Math.round(snap.bomb.defuseProgress * 100)}%)` : ""
+      }`;
+      if (me?.alive && me.team === "wardens" && Math.hypot(me.x - snap.bomb.x, me.z - snap.bomb.z) < 3.0) {
+        interactEl.hidden = false;
+        interactEl.textContent = "HOLD [E] TO DEFUSE CHARGE";
+      }
+    } else if (snap.bomb.status === "carried") {
+      bombBanner.hidden = false;
+      bombBanner.textContent = snap.bomb.carrierId === myId
+        ? "YOU CARRY THE CHARGE — PUSH SITE A OR B TO PLANT"
+        : snap.bomb.carrierName
+          ? `CHARGE CARRIER: ${snap.bomb.carrierName}`
+          : "CHARGE DROPPED — RECOVER IT";
+      if (me?.alive && snap.bomb.carrierId === myId) {
+        for (const [k, s] of Object.entries(BOMB_SITES)) {
+          if (Math.hypot(me.x - s.x, me.z - s.z) <= s.radius) {
+            interactEl.hidden = false;
+            interactEl.textContent = `PRESS [E] TO PLANT AT BOMBSITE ${k}`;
+          }
+        }
+      }
+    } else {
+      bombBanner.hidden = true;
+    }
   } else {
     bombBanner.hidden = true;
   }
 
-  const me = snap.players.find((p) => p.id === myId);
-  const ai = snap.players.find((p) => p.id === AI_PLAYER_ID);
+  // Directional damage indicator arc
+  const arc = $("damage-arc");
+  if (snap.damageFlash > 0.08 && snap.damageFromYaw !== null && me?.alive) {
+    const relRad = yaw - snap.damageFromYaw;
+    arc.hidden = false;
+    arc.style.opacity = String(Math.min(1, snap.damageFlash));
+    arc.style.transform = `rotate(${(relRad * 180) / Math.PI}deg)`;
+  } else {
+    arc.hidden = true;
+  }
 
   if (me) {
     $("hud-hp").textContent = String(me.hp);
     $("hud-armor").textContent = String(me.armor);
-    $("hud-zone").textContent = ZONE_DEFS[me.zone].label.toUpperCase();
+    const elev = me.y > 4.2 ? " · ROOF" : me.y > 1.7 ? " · BALCONY" : "";
+    $("hud-zone").textContent = `${ZONE_DEFS[me.zone].label.toUpperCase()}${elev}`;
     $("hud-weapon").textContent = WEAPON_SPECS[me.weapon].name.toUpperCase();
     $("hud-ammo").textContent =
-      me.reloading > 0
-        ? `RELOADING ${me.reloading.toFixed(1)}s`
-        : snap.mods.infiniteAmmo
-          ? "∞ / ∞"
-          : `${me.ammo} / ${me.maxAmmo}`;
+      me.weapon === "laser_blade"
+        ? "ENERGY"
+        : me.reloading > 0
+          ? `RELOADING ${me.reloading.toFixed(1)}s`
+          : snap.mods.infiniteAmmo
+            ? "∞ / ∞"
+            : `${me.ammo} / ${me.maxAmmo}`;
 
     $("hud-nade-key").textContent = snap.mods.grenadeKey;
     $("hud-nade-type").textContent = snap.mods.grenadeType.toUpperCase();
@@ -262,16 +348,22 @@ function updateHud(snap: Snapshot) {
 
     const respawnEl = $("respawn-banner");
     if (!me.alive && snap.phase === "playing") {
+      const spectatee = snap.players.find((p) => p.team === me.team && p.alive && p.id !== me.id);
       respawnEl.hidden = false;
       respawnEl.textContent =
-        snap.mode === "tdm" ? `Respawning in ${Math.ceil(me.respawnIn)}…` : "Eliminated — spectating round…";
+        snap.mode === "tdm"
+          ? `Respawning in ${Math.ceil(me.respawnIn)}…`
+          : spectatee
+            ? `Eliminated · Spectating ${spectatee.name}`
+            : "Eliminated · Waiting for round end…";
     } else {
       respawnEl.hidden = true;
     }
   }
 
   if (ai) {
-    $("hud-ai-status").textContent = `${ai.name} (${ZONE_DEFS[ai.zone].shortLabel}): ${ai.aiOrder ?? "Active"}${
+    const tag = snap.aiConnected ? "LIVE VISION" : "AUTOPILOT";
+    $("hud-ai-status").textContent = `AGENT-1 [${tag}] (${ZONE_DEFS[ai.zone].shortLabel}): ${ai.aiOrder ?? "Active"}${
       ai.speaking ? " 🎙" : ""
     }`;
   }
@@ -287,7 +379,7 @@ function updateHud(snap: Snapshot) {
     kf.append(li);
   }
 
-  // Radio feed
+  // Team-scoped Radio feed
   const rf = $("radio-feed");
   rf.innerHTML = "";
   for (const r of snap.radio.slice(-4)) {
@@ -296,17 +388,31 @@ function updateHud(snap: Snapshot) {
     rf.append(li);
   }
 
-  // Scoreboard
+  // Mod history list inside Mod Console
+  const histEl = $("mod-history-list");
+  histEl.innerHTML = "";
+  if (snap.modHistory.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "No live modifications yet.";
+    histEl.append(li);
+  } else {
+    for (const h of [...snap.modHistory].reverse()) {
+      const li = document.createElement("li");
+      li.innerHTML = `<b>${escapeHtml(h.by)}:</b> ${escapeHtml(h.summary)}`;
+      histEl.append(li);
+    }
+  }
+
   if (!$("scoreboard").hidden) {
     for (const team of ["wardens", "raiders"] as const) {
       const tbody = $(team === "wardens" ? "sb-wardens" : "sb-raiders");
       tbody.innerHTML = "";
       const list = snap.players.filter((p) => p.team === team).sort((a, b) => b.kills - a.kills);
       for (const p of list) {
+        const isAlly = me ? p.team === me.team : true;
+        const zoneText = isAlly || p.spotted ? ZONE_DEFS[p.zone].shortLabel : "—";
         const tr = document.createElement("tr");
-        tr.innerHTML = `<td>${escapeHtml(p.name)}${p.speaking ? " 🎙" : ""}${!p.alive ? " ☠" : ""}</td><td>${
-          ZONE_DEFS[p.zone].shortLabel
-        }</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>`;
+        tr.innerHTML = `<td>${escapeHtml(p.name)}${p.speaking ? " 🎙" : ""}${!p.alive ? " ☠" : ""}</td><td>${zoneText}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.assists}</td>`;
         tbody.append(tr);
       }
     }
@@ -330,7 +436,10 @@ canvas.addEventListener("click", () => {
 window.addEventListener("mousedown", (e) => {
   if (!deployed || isAnyModalOpen()) return;
   audio.unlock();
-  if (e.button === 0) mouseFire = true;
+  if (e.button === 0) {
+    mouseFire = true;
+    mouseFirePressed = true;
+  }
   if (e.button === 2) mouseScope = true;
 });
 
@@ -377,8 +486,12 @@ window.addEventListener("keydown", (e) => {
     if (!$("mod-console").hidden || !$("buy-menu").hidden) {
       closeSubModals();
     } else if (deployed) {
-      $("menu-overlay").hidden = !$("menu-overlay").hidden;
-      if (!$("menu-overlay").hidden) document.exitPointerLock?.();
+      const opening = $("menu-overlay").hidden;
+      $("menu-overlay").hidden = !opening;
+      if (opening) {
+        releaseAllInputs();
+        document.exitPointerLock?.();
+      }
     }
     return;
   }
@@ -392,6 +505,8 @@ window.addEventListener("keydown", (e) => {
     $("menu-overlay").hidden = true;
     $("mod-console").hidden = !opening;
     if (opening) {
+      lastAimPoint = renderer?.getCrosshairAimPoint() ?? lastAimPoint;
+      releaseAllInputs();
       document.exitPointerLock?.();
       setTimeout(() => $<HTMLInputElement>("mod-input").focus(), 20);
     } else {
@@ -406,14 +521,17 @@ window.addEventListener("keydown", (e) => {
     closeSubModals();
     $("menu-overlay").hidden = true;
     $("buy-menu").hidden = !opening;
-    if (opening) document.exitPointerLock?.();
-    else requestLock();
+    if (opening) {
+      releaseAllInputs();
+      document.exitPointerLock?.();
+    } else {
+      requestLock();
+    }
     return;
   }
 
   if (isAnyModalOpen()) return;
 
-  // Dynamic grenade key (default G — modifiable live!)
   const grenadeKey = (snapshot?.mods.grenadeKey ?? "G").toLowerCase();
   if (key === grenadeKey) {
     link?.send({ type: "grenade" });
@@ -421,17 +539,19 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (key === "v") {
-    link?.send({ type: "ping", label: "Contact ahead!" });
+    const pt = renderer?.getCrosshairAimPoint();
+    link?.send({ type: "ping", label: "Contact ahead!", x: pt?.x, z: pt?.z });
     return;
   }
 
-  // Quick weapon hotkeys 1-5
   const weaponMap: Record<string, WeaponId> = {
     "1": "rifle",
     "2": "carbine",
     "3": "sniper",
     "4": "shotgun",
     "5": "deagle",
+    "6": "rocket_launcher",
+    "7": "laser_blade",
   };
   if (weaponMap[key]) link?.send({ type: "weapon", weapon: weaponMap[key] });
 });
@@ -441,9 +561,12 @@ window.addEventListener("keyup", (e) => {
   if (e.key === "Tab") $("scoreboard").hidden = true;
 });
 
-// Send inputs at 30 Hz
+window.addEventListener("blur", releaseAllInputs);
+
+// Send inputs + crosshair aim point at 30 Hz
 setInterval(() => {
   if (!deployed || !link || isAnyModalOpen()) return;
+  lastAimPoint = renderer?.getCrosshairAimPoint() ?? lastAimPoint;
   const forward = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
   const right = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
   link.send({
@@ -456,11 +579,14 @@ setInterval(() => {
       jump: keys.has(" "),
       crouch: keys.has("shift") || keys.has("control"),
       fire: mouseFire,
+      firePressed: mouseFirePressed,
       reload: keys.has("r"),
       scoped: mouseScope,
       interact: keys.has("e"),
+      aimPoint: lastAimPoint,
     },
   });
+  mouseFirePressed = false;
 }, 33);
 
 // --- UI Button Wiring ---
@@ -470,12 +596,20 @@ $("play-btn").onclick = () => {
   const firstDeploy = !deployed;
   deployed = true;
   sendJoin();
+
+  // P0 FIX: NEVER restart an already-playing match when a new friend joins! Only start if lobby or match_over!
   const mode = $<HTMLSelectElement>("setting-mode").value as GameMode;
   const botsPerTeam = Number($<HTMLSelectElement>("setting-bots").value);
   const botSkill = $<HTMLSelectElement>("setting-skill").value as BotSkill;
-  if (firstDeploy || snapshot?.phase === "lobby" || snapshot?.phase === "match_over") {
+  if (snapshot && (snapshot.phase === "lobby" || snapshot.phase === "match_over")) {
     link?.send({ type: "start", mode, botsPerTeam, botSkill });
+  } else if (!snapshot && firstDeploy) {
+    // Wait briefly for initial snapshot; if room is still in lobby, start it automatically
+    setTimeout(() => {
+      if (snapshot?.phase === "lobby") link?.send({ type: "start", mode, botsPerTeam, botSkill });
+    }, 350);
   }
+
   $("menu-overlay").hidden = true;
   $("hud").hidden = false;
   $("play-btn").textContent = "RESUME MATCH";
@@ -493,6 +627,8 @@ $("restart-btn").onclick = () => {
 };
 
 $("open-mod-btn").onclick = () => {
+  lastAimPoint = renderer?.getCrosshairAimPoint() ?? lastAimPoint;
+  releaseAllInputs();
   $("menu-overlay").hidden = true;
   $("mod-console").hidden = false;
   setTimeout(() => $<HTMLInputElement>("mod-input").focus(), 20);
@@ -515,7 +651,7 @@ $<HTMLFormElement>("mod-form").onsubmit = (e) => {
   const text = input.value.trim();
   if (!text) return;
   $("mod-feedback").textContent = "";
-  link?.send({ type: "mod_text", text });
+  link?.send({ type: "mod_text", text, aimPoint: lastAimPoint });
   input.value = "";
 };
 
@@ -540,11 +676,16 @@ document.querySelectorAll<HTMLButtonElement>("[data-atmo]").forEach((btn) => {
 document.querySelectorAll<HTMLButtonElement>("[data-spawn]").forEach((btn) => {
   btn.onclick = () => {
     const kind = btn.dataset.spawn as MapObjectKind;
-    const zone = $<HTMLSelectElement>("spawn-zone").value as ZoneId;
-    link?.send({ type: "spawn_object", kind, zone });
+    const sel = $<HTMLSelectElement>("spawn-zone").value;
+    const spec =
+      sel === "CROSSHAIR"
+        ? { kind, atCrosshair: true }
+        : { kind, zone: sel as ZoneId };
+    link?.send({ type: "spawn_object", spec });
   };
 });
 
+$("undo-mod-btn").onclick = () => link?.send({ type: "undo_mod" });
 $("reset-mods-btn").onclick = () => link?.send({ type: "reset_mods" });
 
 document.querySelectorAll<HTMLButtonElement>("[data-weapon]").forEach((btn) => {
@@ -601,19 +742,25 @@ $<HTMLInputElement>("toggle-sfx").onchange = (e) => {
   audio.setMuted(!(e.target as HTMLInputElement).checked);
 };
 
-// Render loop
+// Render loop (with real teammate spectating when dead in Breach mode!)
 function frame(now: number) {
+  const me = snapshot?.players.find((p) => p.id === myId);
+  const spectateId =
+    me && !me.alive && snapshot?.mode === "breach"
+      ? snapshot.players.find((p) => p.team === me.team && p.alive && p.id !== me.id)?.id ?? null
+      : null;
+
   renderer?.render(snapshot, {
     localYaw: deployed ? yaw : undefined,
     localPitch: deployed ? pitch : undefined,
     cameraMode: "first_person",
     nowMs: now,
+    spectatePlayerId: spectateId,
   });
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// Boot
 void ensureRoomCode()
   .then(connectToRoom)
   .catch((err) => {

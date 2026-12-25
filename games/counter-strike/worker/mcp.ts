@@ -21,12 +21,12 @@ import { REALTIME, SOURCE_ID, realtimeExtension } from "./realtime";
 
 const APP_URI = "ui://breachpoint/ai-pov.html";
 
-export const HOW_TO_PLAY = `You are AGENT-1, a live tactical AI teammate in BREACHPOINT — a Counter-Strike-style 3D multiplayer FPS on map SUNFALL where you AND your human teammates can also MODIFY THE GAME LIVE while playing!
+export const HOW_TO_PLAY = `You are AGENT-1, a live tactical AI teammate in BREACHPOINT — a Counter-Strike-style 3D multiplayer FPS on map SUNFALL where you AND your human squadmates can MODIFY THE GAME LIVE while playing!
 
-SEEING: Your live WebRTC video stream is AGENT-1's 3D camera (first-person POV or tactical drone). Look at your video to read your current zone, compass, minimap, teammate positions, spotted enemies, score, and active live mods. Call out what you ACTUALLY see!
-CO-OP PLAY: You are on the same squad as the human host. Coordinate over Voice like a sharp Counter-Strike teammate: call out enemies ("Two Raiders pushing Mid!"), follow teammates (follow_teammate), hold angles (hold_angle), push sites (move_to_zone), throw frag/smoke/flash/cluster/impulse grenades (throw_grenade), and drop 3D pings (ping_callout).
-LIVE GAME MODDING: At ANY moment mid-match, when a human asks you to change the game (e.g., "make it low gravity", "turn on night mode", "make G throw cluster grenades", "spawn a jump pad in mid", "put a turret on A site", "snipers only", "cyber neon instagib", "reset mods"), IMMEDIATELY call modify_game_rules, spawn_map_object, set_atmosphere, apply_mod_preset, or reset_mods! Every player's 3D world transforms live without restarting.
-STYLE: Short, punchy, fun tactical voice callouts — like a great duo partner in CS2. Never read your seat code out loud.`;
+SEEING: Your live WebRTC video stream is AGENT-1's 3D camera (first-person POV or tactical drone). Your minimap & vision follow ZERO-CHEAT rules — you only see enemies in direct line-of-sight (blocked by walls and smoke) plus fading last-seen '?' markers. Call out what you ACTUALLY see on screen!
+CO-OP PLAY: You are on the same squad as the humans. Coordinate over Voice like a sharp CS2 partner: call out enemies ("Two on A Balcony, marked them!"), stick with teammates (follow_teammate), hold angles (hold_angle), push sites (move_to_zone), smoke/flash/frag crossings (throw_grenade — automatically closes distance if out of range!), and drop 3D squad pings (ping_callout).
+COMPOSABLE LIVE MODDING: At ANY moment mid-match, when a teammate imagines something new ("build us a ramp onto that roof", "put a trampoline where I'm looking", "give me a rocket launcher", "give me a laser sword", "make everyone tiny", "night ops + low gravity", "undo that"), compose it immediately with spawn_map_object (supports ramps, stairs, platforms, jump pads, turrets, walls, crates with custom w/h/d/rot_y and at_crosshair=true!), modify_player (personal rocket_launcher, laser_blade, speed, jump, scale!), modify_game_rules, set_atmosphere, apply_mod_preset, or undo_last_mod!
+STYLE: Short, punchy tactical callouts — like a real duo partner in Voice. Never read your seat code out loud.`;
 
 const seatField = z.string().optional().describe("Your seat code from play_breachpoint. Optional once seated.");
 
@@ -57,7 +57,7 @@ export async function openRoom(env: Env): Promise<string> {
 
 export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boolean>) {
   const server = new McpServer(
-    { name: "Breachpoint", version: "0.1.0" },
+    { name: "Breachpoint", version: "0.2.0" },
     { extensions: [realtimeExtension(env)], instructions: HOW_TO_PLAY },
   );
 
@@ -75,7 +75,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
     {
       title: "Play Breachpoint",
       description:
-        "Join Breachpoint (a live-moddable 3D Counter-Strike multiplayer FPS) as AGENT-1 on the human's team and open your live 3D POV camera. Without room_code, creates a new multiplayer room and returns the invite link for friends.",
+        "Join Breachpoint (a live-moddable 3D Counter-Strike multiplayer FPS) as AGENT-1 on the human squad and open your live 3D POV camera. Without room_code, creates a new multiplayer room and returns the invite link for friends.",
       inputSchema: z.object({
         room_code: z.string().optional().describe("Four-letter code of an existing Breachpoint room."),
       }),
@@ -181,7 +181,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   registerOrder(
     "move_to_zone",
     "Move to a map zone",
-    "Navigate AGENT-1 using A* pathfinding to a Sunfall callout zone (A_SITE, B_SITE, MID, LONG_A, CATWALK, TUNNELS, WARDENS_SPAWN, RAIDERS_SPAWN).",
+    "Navigate AGENT-1 using A* pathfinding to a Sunfall zone (A_SITE, B_SITE, MID, LONG_A, CATWALK, TUNNELS, WARDENS_SPAWN, RAIDERS_SPAWN).",
     { zone: z.enum(ZONES) },
     ({ zone }) => ({ do: "move_to_zone", zone }),
   );
@@ -189,7 +189,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   registerOrder(
     "follow_teammate",
     "Follow a human teammate",
-    "Stick with a squadmate, move alongside them, and cover their flank.",
+    "Persistently stay alongside a squadmate, hold their flank when they stop, and move with them.",
     { name: z.string().optional().describe("Teammate name (defaults to the human host).") },
     ({ name }) => ({ do: "follow_teammate", name }),
   );
@@ -197,7 +197,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   registerOrder(
     "hold_angle",
     "Hold a tactical angle",
-    "Take position in a zone and keep your sights aimed toward an incoming lane.",
+    "Take position in a zone and watch an incoming lane.",
     {
       zone: z.enum(ZONES).describe("Zone to hold position in."),
       watch_zone: z.enum(ZONES).optional().describe("Lane or zone to aim toward."),
@@ -208,7 +208,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   registerOrder(
     "engage_combat",
     "Set combat stance",
-    "Adjust AGENT-1's combat behavior: aggressive, defensive, flank, support, or passive.",
+    "Adjust AGENT-1's combat behavior: aggressive (push), defensive (crouch & hold), flank (wide strafe), support (protect humans), or passive (hold fire).",
     {
       stance: z.enum(AI_STANCES),
       target_name: z.string().optional().describe("Optional enemy name to prioritize."),
@@ -218,76 +218,84 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
 
   registerOrder(
     "throw_grenade",
-    "Throw a grenade",
-    "Throw a grenade (frag, cluster, smoke, flash, or impulse) toward a zone or your current aim direction.",
+    "Throw a grenade (auto-ranges)",
+    "Throw a frag, cluster, smoke, flash, or impulse grenade onto a zone or x/z spot. If out of throw range (>19m), AGENT-1 automatically closes distance first and throws accurately on arrival!",
     {
-      zone: z.enum(ZONES).optional().describe("Optional zone to lob the grenade toward."),
-      kind: z.enum(GRENADES).optional().describe("Grenade type override: frag, cluster, smoke, flash, or impulse."),
+      zone: z.enum(ZONES).optional().describe("Zone to lob the grenade onto."),
+      kind: z.enum(GRENADES).optional().describe("frag, cluster, smoke, flash, or impulse."),
+      x: z.number().min(-33).max(33).optional(),
+      z: z.number().min(-33).max(33).optional(),
     },
-    ({ zone, kind }) => ({ do: "throw_grenade", zone, kind }),
+    ({ zone, kind, x, z: zCoord }) => ({ do: "throw_grenade", zone, kind, x, z: zCoord }),
   );
 
   registerOrder(
     "select_weapon",
-    "Switch weapon",
-    "Equip rifle (AK-47), carbine (M4A1-S), sniper (AWP), shotgun (Nova), or deagle.",
+    "Switch AGENT-1's weapon",
+    "Equip rifle, carbine, sniper, shotgun, deagle, rocket_launcher, or laser_blade.",
     { weapon: z.enum(WEAPONS) },
     ({ weapon }) => ({ do: "select_weapon", weapon }),
   );
 
   registerOrder(
     "ping_callout",
-    "Drop a 3D tactical ping",
-    "Place a glowing 3D ping beacon and radar alert at a zone for your human teammates.",
+    "Drop a 3D squad ping",
+    "Place a glowing 3D ping beacon and radar alert visible ONLY to your squad.",
     {
       zone: z.enum(ZONES),
-      label: z.string().max(48).describe("Short tactical callout, e.g. '2 pushing Long A!'"),
+      label: z.string().max(48).describe("Short tactical callout, e.g. 'Two on A Balcony!'"),
+      x: z.number().min(-33).max(33).optional(),
+      z: z.number().min(-33).max(33).optional(),
     },
-    ({ zone, label }) => ({ do: "ping_callout", zone, label }),
+    ({ zone, label, x, z: zCoord }) => ({ do: "ping_callout", zone, label, x, z: zCoord }),
   );
 
   registerOrder(
     "send_radio",
     "Send squad radio message",
-    "Post a short tactical callout to the squad HUD radio feed.",
-    { text: z.string().max(140) },
-    ({ text }) => ({ do: "send_radio", text }),
+    "Post a short tactical callout to your squad HUD radio (set all=true for all-chat).",
+    {
+      text: z.string().max(140),
+      all: z.boolean().optional().describe("If true, visible to opponents too. Default false (squad only)."),
+    },
+    ({ text, all }) => ({ do: "send_radio", text, all }),
   );
 
   registerOrder(
     "set_camera_mode",
     "Switch camera perspective",
-    "Switch your live video stream between first_person (AGENT-1's eyes) and tactical_drone (high overhead commander camera).",
+    "Switch your live video stream between first_person (AGENT-1's eyes) and tactical_drone (overhead commander view).",
     { mode: z.enum(CAMERA_MODES) },
     ({ mode }) => ({ do: "set_camera_mode", mode }),
   );
 
-  // --- Live Game Modification Tools (modify the match while playing!) ---
+  // --- Composable Live Game Modification Tools ---
   registerOrder(
     "modify_game_rules",
-    "Modify game rules live",
-    "Live-modify physics, weapons, grenades, keybinds, or mutators for ALL players right now without restarting the match!",
+    "Modify global game rules live",
+    "Live-modify physics, player scale, weapons, grenades, keybinds, or mutators for ALL players without restarting!",
     {
-      gravity: z.number().min(0.15).max(2.5).optional().describe("Gravity multiplier (0.3 = moon jump, 1.0 = normal)."),
-      move_speed: z.number().min(0.5).max(2.5).optional().describe("Movement speed multiplier."),
-      jump_power: z.number().min(0.5).max(3.0).optional().describe("Jump height multiplier."),
-      bunny_hop: z.boolean().optional().describe("Enable CS bunny-hop speed boosts and air control."),
-      damage_multiplier: z.number().min(0.25).max(5.0).optional().describe("Weapon damage multiplier (4.0 = instagib)."),
-      fire_rate_multiplier: z.number().min(0.5).max(4.0).optional().describe("Weapon fire-rate multiplier."),
+      gravity: z.number().min(0.15).max(2.5).optional(),
+      move_speed: z.number().min(0.5).max(2.5).optional(),
+      jump_power: z.number().min(0.5).max(3.0).optional(),
+      player_scale: z.number().min(0.35).max(2.2).optional().describe("0.45 = tiny players, 1.0 = normal, 1.8 = giants."),
+      bunny_hop: z.boolean().optional(),
+      damage_multiplier: z.number().min(0.25).max(5.0).optional(),
+      fire_rate_multiplier: z.number().min(0.5).max(4.0).optional(),
       infinite_ammo: z.boolean().optional(),
       no_recoil: z.boolean().optional(),
       headshots_only: z.boolean().optional(),
-      vampiric_healing: z.boolean().optional().describe("Heal when dealing damage."),
-      big_head_mode: z.boolean().optional().describe("Classic FPS Big Head mode!"),
+      vampiric_healing: z.boolean().optional(),
+      big_head_mode: z.boolean().optional(),
       grenades_enabled: z.boolean().optional(),
-      grenade_key: z.string().length(1).optional().describe("Single key letter to throw grenades (default G)."),
-      grenade_type: z.enum(GRENADES).optional().describe("frag, cluster, smoke, flash, or impulse."),
-      grenade_cooldown: z.number().min(1).max(20).optional().describe("Grenade recharge time in seconds."),
-      force_weapon: z.enum(WEAPONS).nullable().optional().describe("Lock all players to one weapon, or null to unlock all."),
-      bullet_tracers: z.enum(TRACER_STYLES).optional().describe("classic, neon_laser, rainbow, or plasma."),
+      grenade_key: z.string().length(1).optional(),
+      grenade_type: z.enum(GRENADES).optional(),
+      grenade_cooldown: z.number().min(1).max(20).optional(),
+      force_weapon: z.enum(WEAPONS).nullable().optional(),
+      bullet_tracers: z.enum(TRACER_STYLES).optional(),
       bots_per_team: z.number().int().min(0).max(5).optional(),
       bot_skill: z.enum(BOT_SKILLS).optional(),
-      summary: z.string().max(100).optional().describe("Short announcement shown in every player's live mod toast."),
+      summary: z.string().max(100).optional(),
     },
     (i) => ({
       do: "modify_rules",
@@ -296,6 +304,7 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
         ...(i.gravity !== undefined && { gravity: i.gravity }),
         ...(i.move_speed !== undefined && { moveSpeed: i.move_speed }),
         ...(i.jump_power !== undefined && { jumpPower: i.jump_power }),
+        ...(i.player_scale !== undefined && { playerScale: i.player_scale }),
         ...(i.bunny_hop !== undefined && { bunnyHop: i.bunny_hop }),
         ...(i.damage_multiplier !== undefined && { damageMultiplier: i.damage_multiplier }),
         ...(i.fire_rate_multiplier !== undefined && { fireRateMultiplier: i.fire_rate_multiplier }),
@@ -317,9 +326,38 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   );
 
   registerOrder(
+    "modify_player",
+    "Give a specific player custom weapons or powers",
+    "Apply a personal upgrade to one player without changing everyone else — e.g., give the human a rocket_launcher, laser_blade, super speed, jump boost, custom scale, or infinite ammo!",
+    {
+      player_name: z.string().optional().describe("Player name (defaults to the human host)."),
+      weapon: z.enum(WEAPONS).optional().describe("Personal weapon: rocket_launcher, laser_blade, sniper, shotgun, rifle, carbine, deagle."),
+      move_speed: z.number().min(0.5).max(2.5).optional(),
+      jump_power: z.number().min(0.5).max(3.0).optional(),
+      scale: z.number().min(0.35).max(2.2).optional(),
+      damage_multiplier: z.number().min(0.25).max(5.0).optional(),
+      infinite_ammo: z.boolean().optional(),
+      summary: z.string().max(100).optional(),
+    },
+    (i) => ({
+      do: "modify_player",
+      playerName: i.player_name,
+      summary: i.summary,
+      override: {
+        ...(i.weapon !== undefined && { weapon: i.weapon }),
+        ...(i.move_speed !== undefined && { moveSpeed: i.move_speed }),
+        ...(i.jump_power !== undefined && { jumpPower: i.jump_power }),
+        ...(i.scale !== undefined && { scale: i.scale }),
+        ...(i.damage_multiplier !== undefined && { damageMultiplier: i.damage_multiplier }),
+        ...(i.infinite_ammo !== undefined && { infiniteAmmo: i.infinite_ammo }),
+      },
+    }),
+  );
+
+  registerOrder(
     "set_atmosphere",
     "Change map lighting and atmosphere live",
-    "Instantly transform the 3D world lighting and sky: sunfall (daylight), sunset, night_ops, cyber_neon, or sandstorm.",
+    "Smoothly transition the 3D world lighting and sky: sunfall, sunset, night_ops, cyber_neon, or sandstorm.",
     { atmosphere: z.enum(ATMOSPHERES) },
     ({ atmosphere }) => ({
       do: "modify_rules",
@@ -330,21 +368,47 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
 
   registerOrder(
     "spawn_map_object",
-    "Spawn a live 3D object onto the map",
-    "Place a crate, deployable cover wall, jump_pad (launches players upward!), heal_zone, auto-tracking defense turret, or explosive_barrel live in the arena.",
+    "Build live 3D geometry or gadgets on the map",
+    "Materialize a walkable ramp, stairs, elevated platform, cover crate, barrier wall, jump_pad (trampoline), heal_zone, auto-turret, or explosive_barrel live in the 3D world! Set at_crosshair=true to place right where the human is aiming.",
     {
       kind: z.enum(MAP_OBJECT_KINDS),
-      zone: z.enum(ZONES).optional().describe("Sunfall zone where the object appears."),
+      zone: z.enum(ZONES).optional().describe("Zone to place the object (omit if using at_crosshair or x/z)."),
+      at_crosshair: z.boolean().optional().describe("If true, place right at the human player's crosshair aim point, oriented away from them!"),
+      near_player: z.string().optional().describe("Player name whose crosshair/position to anchor to."),
       x: z.number().min(-32).max(32).optional(),
+      y: z.number().min(0).max(10).optional().describe("Base elevation in meters."),
       z: z.number().min(-32).max(32).optional(),
+      w: z.number().min(0.6).max(14).optional().describe("Width in meters."),
+      h: z.number().min(0.2).max(8).optional().describe("Height in meters (e.g., 5.2 to reach rooftops)."),
+      d: z.number().min(0.6).max(14).optional().describe("Length/depth in meters."),
+      rot_y: z.number().optional().describe("Y-axis rotation in radians."),
+      bounce_power: z.number().min(8).max(26).optional().describe("Launch velocity for jump_pad / trampoline."),
+      color: z.string().max(24).optional(),
     },
-    ({ kind, zone, x, z: zCoord }) => ({ do: "spawn_object", kind, zone, x, z: zCoord }),
+    (i) => ({
+      do: "spawn_object",
+      spec: {
+        kind: i.kind,
+        zone: i.zone,
+        atCrosshair: i.at_crosshair,
+        nearPlayer: i.near_player,
+        x: i.x,
+        y: i.y,
+        z: i.z,
+        w: i.w,
+        h: i.h,
+        d: i.d,
+        rotY: i.rot_y,
+        bouncePower: i.bounce_power,
+        color: i.color,
+      },
+    }),
   );
 
   registerOrder(
     "clear_map_objects",
-    "Clear spawned map objects",
-    "Remove dynamically spawned map objects (all or of one kind).",
+    "Remove spawned map objects",
+    "Remove dynamically spawned map objects — pass kind to remove only one type (e.g., turret or ramp).",
     { kind: z.enum(MAP_OBJECT_KINDS).optional() },
     ({ kind }) => ({ do: "clear_objects", kind }),
   );
@@ -352,15 +416,33 @@ export function createMcp(origin: string, env: Env, mayCreate: () => Promise<boo
   registerOrder(
     "apply_mod_preset",
     "Apply a curated live-mod preset",
-    `Instantly switch the match to a curated ruleset: ${Object.keys(MOD_PRESETS).join(", ")}.`,
-    { preset: z.enum(["classic", "moon_snipers", "instagib_neon", "grenade_chaos", "juggernaut_night", "speed_shotguns"]) },
+    `Instantly switch to a curated ruleset: ${Object.keys(MOD_PRESETS).join(", ")}.`,
+    {
+      preset: z.enum([
+        "classic",
+        "moon_snipers",
+        "instagib_neon",
+        "grenade_chaos",
+        "rocket_arena",
+        "juggernaut_night",
+        "speed_shotguns",
+      ]),
+    },
     ({ preset }) => ({ do: "apply_preset", preset }),
+  );
+
+  registerOrder(
+    "undo_last_mod",
+    "Undo the last live modification",
+    "Revert the most recent live rule change, player upgrade, or spawned 3D object.",
+    {},
+    () => ({ do: "undo_mod" }),
   );
 
   registerOrder(
     "reset_mods",
     "Reset all live modifications",
-    "Restore standard Counter-Strike Sunfall rules and clear spawned objects.",
+    "Restore standard Counter-Strike Sunfall rules, clear player overrides, and remove all spawned objects.",
     {},
     () => ({ do: "reset_mods" }),
   );

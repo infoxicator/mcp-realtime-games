@@ -2,67 +2,141 @@ import { describe, expect, it } from "vitest";
 import { BreachpointGame } from "../shared/game";
 import { AI_PLAYER_ID } from "../shared/protocol";
 
-describe("Breachpoint FPS simulation & AI collaboration", () => {
-  it("puts the first human on AGENT-1's squad and fills bots", () => {
+describe("Breachpoint v2 simulation, zero-cheat vision, composable mods & AI co-op", () => {
+  it("puts all co-op squad friends on AGENT-1's team", () => {
     const game = new BreachpointGame("TEST", () => 0.5);
-    const human = game.joinHuman("h1", "Ruben", "auto");
-    const snap = game.snapshot(human.id);
-    const ai = snap.players.find((p) => p.id === AI_PLAYER_ID)!;
-    expect(ai).toBeTruthy();
-    expect(human.team).toBe(ai.team);
-    expect(snap.players.filter((p) => p.kind === "bot").length).toBeGreaterThanOrEqual(4);
+    const h1 = game.joinHuman("h1", "Ruben", "squad");
+    const h2 = game.joinHuman("h2", "Cristina", "squad");
+    const ai = game.snapshot(h1.id).players.find((p) => p.id === AI_PLAYER_ID)!;
+    expect(h1.team).toBe(ai.team);
+    expect(h2.team).toBe(ai.team);
   });
 
-  it("lets AGENT-1 execute tactical movement, pings, grenades, and live mods", () => {
-    const game = new BreachpointGame("TEST", () => 0.5);
-    game.joinHuman("h1", "Ruben");
-    game.startMatch({ mode: "tdm", botsPerTeam: 2 });
-
-    const move = game.executeAiCommand({ do: "move_to_zone", zone: "A_SITE" });
-    expect(move.status).toBe("ok");
-
-    const ping = game.executeAiCommand({ do: "ping_callout", zone: "MID", label: "Two pushing mid!" });
-    expect(ping.status).toBe("ok");
-
-    const nade = game.executeAiCommand({ do: "throw_grenade", zone: "MID", kind: "cluster" });
-    expect(nade.status).toBe("ok");
-
-    const mod = game.executeAiCommand({
-      do: "modify_rules",
-      patch: { gravity: 0.3, atmosphere: "cyber_neon", bigHeadMode: true },
-      summary: "Moon Cyber Big Heads",
-    });
-    expect(mod.status).toBe("ok");
-
-    const pad = game.executeAiCommand({ do: "spawn_object", kind: "jump_pad", zone: "MID" });
-    expect(pad.status).toBe("ok");
-
-    // Step simulation and verify grenade detonates (spawning cluster sub-frags) and mods stick
-    for (let i = 0; i < 40; i++) game.step(0.05);
-    const snap = game.snapshot(AI_PLAYER_ID);
-    expect(snap.mods.gravity).toBe(0.3);
-    expect(snap.mods.atmosphere).toBe("cyber_neon");
-    expect(snap.mods.bigHeadMode).toBe(true);
-    expect(snap.objects.some((o) => o.kind === "jump_pad")).toBe(true);
-    expect(snap.pings.some((p) => p.label.includes("mid"))).toBe(true);
-  });
-
-  it("launches players vertically on spawned jump pads and heals inside heal zones", () => {
-    const game = new BreachpointGame("JUMP", () => 0.5);
-    const human = game.joinHuman("h1", "Alice");
+  it("supports crosshair ramps, personal rocket launchers, selective remove, and undo", () => {
+    const game = new BreachpointGame("MODS", () => 0.5);
+    const h1 = game.joinHuman("h1", "Ruben", "squad");
+    const h2 = game.joinHuman("h2", "Cristina", "squad");
     game.startMatch({ mode: "tdm", botsPerTeam: 0 });
-    game.spawnObject("Alice", human.team, "jump_pad", undefined, human.x, human.z);
-    game.step(0.05);
-    game.step(0.05);
-    expect(game.snapshot(human.id).players.find((p) => p.id === human.id)!.y).toBeGreaterThan(0.3);
+
+    // Multi-clause command: build a ramp at crosshair + give ONLY Ruben a rocket launcher
+    const res = game.applyModText("Ruben", h1.id, "build a ramp here and give me a rocket launcher", {
+      x: 2,
+      y: 0,
+      z: -18,
+    });
+    expect(res.ok).toBe(true);
+
+    const snap = game.snapshot(h1.id);
+    expect(snap.objects.some((o) => o.kind === "ramp" && o.x === 2 && o.z === -18)).toBe(true);
+    expect(snap.players.find((p) => p.id === h1.id)!.weapon).toBe("rocket_launcher");
+    expect(snap.players.find((p) => p.id === h2.id)!.weapon).not.toBe("rocket_launcher");
+
+    // Spawn jump pad + turret, then remove ONLY turrets
+    game.applyModText("Ruben", h1.id, "spawn a jump pad in Mid and a turret on A");
+    expect(game.objects.some((o) => o.kind === "jump_pad")).toBe(true);
+    expect(game.objects.some((o) => o.kind === "turret")).toBe(true);
+
+    game.applyModText("Ruben", h1.id, "remove turrets");
+    expect(game.objects.some((o) => o.kind === "turret")).toBe(false);
+    expect(game.objects.some((o) => o.kind === "jump_pad")).toBe(true);
+
+    // Undo restores the turret!
+    const undo = game.undoLastMod("Ruben");
+    expect(undo.ok).toBe(true);
+    expect(game.objects.some((o) => o.kind === "turret")).toBe(true);
   });
 
-  it("supports Breach bomb defusal mode", () => {
-    const game = new BreachpointGame("BOMB", () => 0.5);
-    game.joinHuman("h1", "Ruben");
-    game.startMatch({ mode: "breach", botsPerTeam: 2 });
+  it("enforces zero-cheat visibility (wall + smoke occlusion) and team-scoped pings/radio", () => {
+    const game = new BreachpointGame("LOS", () => 0.5);
+    const warden = game.joinHuman("w1", "Ruben", "wardens");
+    const raider = game.joinHuman("r1", "Opponent", "raiders");
+    game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+
+    // Place enemy behind solid sandstone wall (A_SITE vs WARDENS_SPAWN) -> NOT spotted!
+    warden.x = -2;
+    warden.z = -28;
+    warden.yaw = Math.PI;
+    raider.x = 24;
+    raider.z = 12;
+    game.step(0.05);
+    expect(game.snapshot(warden.id).players.find((p) => p.id === raider.id)!.spotted).toBe(false);
+
+    // Move enemy into open Mid sightline -> spotted!
+    raider.x = -2;
+    raider.z = -16;
+    game.step(0.05);
+    expect(game.snapshot(warden.id).players.find((p) => p.id === raider.id)!.spotted).toBe(true);
+
+    // Drop active volumetric smoke between them -> occluded again!
+    game.grenades.push({
+      id: "smoke-test",
+      kind: "smoke",
+      ownerId: warden.id,
+      team: "wardens",
+      x: -2,
+      y: 0.2,
+      z: -22,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      fuseLeft: 0,
+      detonated: true,
+      smokeLeft: 8,
+    });
+    for (let i = 0; i < 10; i++) game.step(0.05);
+    expect(game.snapshot(warden.id).players.find((p) => p.id === raider.id)!.spotted).toBe(false);
+
+    // Team-scoped pings & radio stay hidden from opponents
+    game.executeAiCommand({ do: "ping_callout", zone: "A_SITE", label: "Secret squad push" });
+    expect(game.snapshot(warden.id).pings.length).toBe(1);
+    expect(game.snapshot(raider.id).pings.length).toBe(0);
+    expect(game.snapshot(raider.id).radio.some((r) => r.text.includes("Secret squad push"))).toBe(false);
+  });
+
+  it("prevents free magazine refills on weapon re-select and runs auto-range grenade throws", () => {
+    const game = new BreachpointGame("AMMO", () => 0.5);
+    const h1 = game.joinHuman("h1", "Ruben", "wardens");
+    game.startMatch({ mode: "tdm", botsPerTeam: 0 });
+    game.selectWeapon(h1.id, "carbine");
+    game.setInput(h1.id, {
+      forward: 0,
+      right: 0,
+      yaw: Math.PI,
+      pitch: 0,
+      jump: false,
+      crouch: false,
+      fire: true,
+      firePressed: true,
+      reload: false,
+      scoped: false,
+      interact: false,
+    });
+    game.step(0.05);
+    const ammoAfterShot = game.snapshot(h1.id).players.find((p) => p.id === h1.id)!.ammo;
+    expect(ammoAfterShot).toBe(29);
+    game.selectWeapon(h1.id, "rifle");
+    game.selectWeapon(h1.id, "carbine");
+    expect(game.snapshot(h1.id).players.find((p) => p.id === h1.id)!.ammo).toBe(29);
+
+    // Ordering AGENT-1 to smoke A_SITE from spawn queues auto-range move instead of throwing short
+    const smokeRes = game.executeAiCommand({ do: "throw_grenade", zone: "A_SITE", kind: "smoke" });
+    expect(smokeRes.status).toBe("ok");
+    expect(smokeRes.note).toContain("moving closer");
+  });
+
+  it("keeps follow_teammate anchored when the human stands still and avoids empty-team Breach wins", () => {
+    const game = new BreachpointGame("BREACH", () => 0.5);
+    game.joinHuman("h1", "Ruben", "wardens");
+    game.startMatch({ mode: "breach", botsPerTeam: 0 });
+    game.executeAiCommand({ do: "follow_teammate", name: "Ruben" });
+
+    for (let i = 0; i < 60; i++) game.step(0.05);
     const snap = game.snapshot("h1");
-    expect(snap.mode).toBe("breach");
-    expect(snap.bomb?.status).toBe("carried");
+    // Must NOT auto-award rounds when Raiders have 0 players!
+    expect(snap.scores.wardens).toBe(0);
+    expect(snap.phase).toBe("playing");
+    const human = snap.players.find((p) => p.id === "h1")!;
+    const ai = snap.players.find((p) => p.id === AI_PLAYER_ID)!;
+    expect(Math.hypot(ai.x - human.x, ai.z - human.z)).toBeLessThan(6.0);
   });
 });

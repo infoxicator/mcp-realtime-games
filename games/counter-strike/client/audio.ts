@@ -31,6 +31,39 @@ export class TacticalAudio {
   playShot(weapon: WeaponId, volume = 0.28) {
     if (this.muted || !this.ctx || this.ctx.state !== "running") return;
     const now = this.ctx.currentTime;
+
+    if (weapon === "laser_blade") {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.18);
+      gain.gain.setValueAtTime(volume * 0.7, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+      return;
+    }
+
+    if (weapon === "rocket_launcher") {
+      const noise = this.noiseBuffer(0.42);
+      if (noise) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(340, now);
+        filter.frequency.exponentialRampToValueAtTime(1100, now + 0.35);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(volume * 1.1, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        src.connect(filter).connect(gain).connect(this.ctx.destination);
+        src.start(now);
+      }
+      return;
+    }
+
     const noise = this.noiseBuffer(weapon === "sniper" ? 0.38 : weapon === "shotgun" ? 0.3 : 0.16);
     if (!noise) return;
 
@@ -52,7 +85,6 @@ export class TacticalAudio {
     src.connect(filter).connect(gain).connect(this.ctx.destination);
     src.start(now);
 
-    // Sub-punch transient
     const osc = this.ctx.createOscillator();
     osc.type = "triangle";
     const og = this.ctx.createGain();
@@ -63,6 +95,38 @@ export class TacticalAudio {
     osc.connect(og).connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.11);
+  }
+
+  playImpact(volume = 0.09) {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(240 + Math.random() * 120, now);
+    osc.frequency.exponentialRampToValueAtTime(80, now + 0.04);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  playFootstep(volume = 0.06) {
+    if (this.muted || !this.ctx || this.ctx.state !== "running") return;
+    const now = this.ctx.currentTime;
+    const noise = this.noiseBuffer(0.055);
+    if (!noise) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 320;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.start(now);
   }
 
   playHit(headshot: boolean) {

@@ -31,14 +31,20 @@ let cameraOverride: CameraMode | undefined;
 const nextPrompt = createPrompts();
 const traces = new TraceLog();
 
-const app = new App({ name: "breachpoint-ai-pov", version: "0.1.0" }, {});
+const app = new App({ name: "breachpoint-ai-pov", version: "0.2.0" }, {});
 
 const stream = createStream(outputCanvas, {
   send: (msg) => link?.send(msg),
   onChange(live) {
     const badge = el("live");
+    badge.dataset.ok = String(live);
     badge.dataset.live = String(live);
     badge.textContent = live ? "ChatGPT sees AGENT-1's 3D POV" : "ChatGPT does not see this screen yet";
+
+    const vCheck = el("check-vision");
+    vCheck.dataset.ok = String(live);
+    vCheck.textContent = live ? "1. Vision: Live 15fps" : "1. Vision: Waiting";
+
     if (live) say(BRIEF);
   },
 });
@@ -71,7 +77,6 @@ function animate(now: number) {
 }
 requestAnimationFrame(animate);
 
-// Keep rendering and pushing WebRTC video frames at ~15 fps even when the host switches to another browser tab!
 const keepDrawing = () => {
   const now = performance.now();
   if (now - drawnAt > 60) draw(now);
@@ -83,7 +88,7 @@ try {
   );
   clock.onmessage = keepDrawing;
 } catch {
-  // CSP may block Worker blob in some hosts
+  // CSP may disallow Worker blob
 }
 
 function offerScreen() {
@@ -130,6 +135,9 @@ function receive(msg: ServerMessage) {
   } else if (msg.type === "trace") {
     traces.add(msg.trace);
     traces.render(el("trace"));
+    const tCheck = el("check-tool");
+    tCheck.dataset.ok = "true";
+    tCheck.textContent = `2. Tool verified: ${msg.trace.tool} (${msg.trace.latencyMs}ms)`;
   } else if (msg.type === "error") {
     el("status").textContent = msg.message;
     if (msg.fatal) stream.hangUp();
@@ -185,7 +193,6 @@ app.ontoolresult = (result) => {
   joinSeat(result._meta as Record<string, unknown> | undefined);
 };
 
-// Direct URL fallback for standalone local preview (?seat=ABCD-xxxx&origin=http://127.0.0.1:8787)
 const params = new URLSearchParams(location.search);
 if (params.get("seat")) {
   joinSeat({ seat: params.get("seat")!, origin: params.get("origin") || location.origin });

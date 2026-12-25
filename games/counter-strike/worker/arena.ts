@@ -8,6 +8,7 @@ import {
   type ClientMessage,
   type GameMode,
   type ServerMessage,
+  type Team,
   type Trace,
 } from "../shared/protocol";
 import { randomText, type Env } from "./env";
@@ -36,7 +37,7 @@ const sameText = (a: string, b: string | null | undefined) => {
 export class Arena extends DurableObject<Env> {
   private game: BreachpointGame | null = null;
   private seat: string | null = null;
-  private tokens = new Map<string, string>(); // token -> playerId
+  private tokens = new Map<string, string>();
   private sockets = new Map<WebSocket, SocketState>();
   private loop: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
@@ -65,7 +66,6 @@ export class Arena extends DurableObject<Env> {
     await this.ctx.storage.put("meta", { room: this.game.room, seat: this.seat });
   }
 
-  // Conversation seat memory (stored on separate talk:<hash> DO instance)
   async remember(seatCode: string): Promise<void> {
     await this.ctx.storage.put("seatMemory", seatCode);
   }
@@ -91,7 +91,6 @@ export class Arena extends DurableObject<Env> {
       if (known && sameText(known, `${this.game.room}-${this.seat}`)) {
         return { seat: `${this.game.room}-${this.seat}` };
       }
-      // Allow reclaiming seamlessly if no POV is currently attached
       const hasPov = [...this.sockets.values()].some((s) => s.who.role === "pov");
       if (hasPov) return { error: "An AI teammate is already connected to this room." };
     }
@@ -209,10 +208,10 @@ export class Arena extends DurableObject<Env> {
           token = randomText(16);
           this.tokens.set(token, playerId);
         }
-        const player = this.game.joinHuman(playerId, msg.name, msg.team ?? "auto");
+        const player = this.game.joinHuman(playerId, msg.name, msg.team ?? "squad");
         state.who = { role: "human", playerId: player.id, token };
         ws.serializeAttachment(state.who);
-        this.send(ws, { type: "welcome", playerId: player.id, token, room: this.game.room });
+        this.send(ws, { type: "welcome", playerId: player.id, token, room: this.game.room, team: player.team });
         for (const trace of this.traces.slice(-10)) this.send(ws, { type: "trace", trace });
         this.send(ws, { type: "snapshot", snapshot: this.game.snapshot(player.id) });
         this.broadcastSnapshots();
@@ -226,7 +225,6 @@ export class Arena extends DurableObject<Env> {
           ws.close(4001, "Invalid seat");
           return;
         }
-        // Close any stale POV socket
         for (const [otherWs, other] of this.sockets) {
           if (otherWs !== ws && other.who.role === "pov") {
             otherWs.close(4002, "Replaced by new screen");
@@ -271,7 +269,11 @@ export class Arena extends DurableObject<Env> {
 
       case "ping": {
         if (state.who.role !== "human") return;
-        this.game.ping(state.who.playerId, undefined, msg.label || "Enemy spotted!");
+        const p = this.game.players.get(state.who.playerId);
+        const ping = this.game.ping(state.who.playerId, undefined, msg.label || "Enemy spotted!", msg.x, msg.z);
+        if (ping && p) {
+          this.game.pushRadio(p.name, p.team, `[PING ${ping.zone.replace("_", " ")}] ${ping.label}`, p.id);
+        }
         break;
       }
 
@@ -279,15 +281,14 @@ export class Arena extends DurableObject<Env> {
         if (state.who.role !== "human") return;
         const player = this.game.players.get(state.who.playerId);
         if (player && msg.text.trim()) {
-          this.game.pushRadio(player.name, "all", msg.text, player.id);
+          this.game.pushRadio(player.name, msg.all ? "all" : player.team, msg.text, player.id);
         }
         break;
       }
 
       case "mod_text": {
         const actor = state.who.role === "human" ? this.game.players.get(state.who.playerId) : null;
-        const by = actor?.name ?? "Host";
-        const res = this.game.applyModText(by, actor?.team, msg.text);
+        const res = this.game.applyModText(actor?.name ?? "Host", actor?.id ?? null, msg.text, msg.aimPoint);
         if (!res.ok) this.send(ws, { type: "error", message: res.note });
         else this.broadcastSnapshots();
         break;
@@ -302,7 +303,7 @@ export class Arena extends DurableObject<Env> {
 
       case "spawn_object": {
         const actor = state.who.role === "human" ? this.game.players.get(state.who.playerId) : null;
-        this.game.spawnObject(actor?.name ?? "Host", actor?.team, msg.kind, msg.zone, msg.x, msg.z);
+        this.game.spawnObject(actor?.name ?? "Host", actor?.team, msg.spec, actor);
         this.broadcastSnapshots();
         break;
       }
@@ -310,6 +311,14 @@ export class Arena extends DurableObject<Env> {
       case "apply_preset": {
         const actor = state.who.role === "human" ? this.game.players.get(state.who.playerId) : null;
         const res = this.game.applyPreset(actor?.name ?? "Host", msg.preset);
+        if (!res.ok) this.send(ws, { type: "error", message: res.note });
+        else this.broadcastSnapshots();
+        break;
+      }
+
+      case "undo_mod": {
+        const actor = state.who.role === "human" ? this.game.players.get(state.who.playerId) : null;
+        const res = this.game.undoLastMod(actor?.name ?? "Host");
         if (!res.ok) this.send(ws, { type: "error", message: res.note });
         else this.broadcastSnapshots();
         break;
@@ -331,6 +340,7 @@ export class Arena extends DurableObject<Env> {
       case "switch_team": {
         if (state.who.role !== "human") return;
         this.game.switchTeam(state.who.playerId, msg.team);
+        void this.broadcastVoicePeers();
         this.broadcastSnapshots();
         break;
       }
@@ -350,6 +360,10 @@ export class Arena extends DurableObject<Env> {
 
       case "rtc": {
         if (state.who.role !== "human") return;
+        const sender = this.game.players.get(state.who.playerId);
+        const recipient = this.game.players.get(msg.to);
+        // Team-scoped squad voice only!
+        if (!sender || !recipient || sender.team !== recipient.team) return;
         for (const [peerWs, peer] of this.sockets) {
           if (peer.who.role === "human" && peer.who.playerId === msg.to) {
             this.send(peerWs, { type: "rtc", from: state.who.playerId, signal: msg.signal });
@@ -387,13 +401,23 @@ export class Arena extends DurableObject<Env> {
     }
   }
 
+  /** Team-scoped squad voice peer lists — opponents never hear your tactical comms. */
   private async broadcastVoicePeers() {
-    const ids = [...this.sockets.values()]
-      .filter((s) => s.voice && s.who.role === "human")
-      .map((s) => (s.who as { role: "human"; playerId: string }).playerId);
-    const iceServers = ids.length > 1 ? await turnServers(this.env) : undefined;
+    if (!this.game) return;
+    const byTeam: Record<Team, string[]> = { wardens: [], raiders: [] };
+    for (const s of this.sockets.values()) {
+      if (s.voice && s.who.role === "human") {
+        const p = this.game.players.get(s.who.playerId);
+        if (p) byTeam[p.team].push(p.id);
+      }
+    }
+    const needIce = byTeam.wardens.length > 1 || byTeam.raiders.length > 1;
+    const iceServers = needIce ? await turnServers(this.env) : undefined;
     for (const [ws, s] of this.sockets) {
-      if (s.who.role === "human") this.send(ws, { type: "voice-peers", ids, iceServers });
+      if (s.who.role === "human") {
+        const p = this.game.players.get(s.who.playerId);
+        if (p) this.send(ws, { type: "voice-peers", ids: byTeam[p.team], iceServers });
+      }
     }
   }
 

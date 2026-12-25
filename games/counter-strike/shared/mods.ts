@@ -6,8 +6,9 @@ import {
   WEAPONS,
   type AtmosphereId,
   type GameMods,
-  type GrenadeType,
   type MapObjectKind,
+  type PlayerModOverride,
+  type SpawnObjectSpec,
   type WeaponId,
   type ZoneId,
 } from "./protocol";
@@ -16,6 +17,7 @@ export const DEFAULT_MODS: GameMods = {
   gravity: 1.0,
   moveSpeed: 1.0,
   jumpPower: 1.0,
+  playerScale: 1.0,
   bunnyHop: false,
   damageMultiplier: 1.0,
   fireRateMultiplier: 1.0,
@@ -89,10 +91,23 @@ export const MOD_PRESETS: Record<string, ModPreset> = {
       bulletTracers: "rainbow",
     },
   },
+  rocket_arena: {
+    id: "rocket_arena",
+    label: "Rocket Arena",
+    description: "RPG-7 rocket launchers only, 0.5x gravity, bunny-hop rocket jumping!",
+    mods: {
+      forceWeapon: "rocket_launcher",
+      gravity: 0.5,
+      jumpPower: 1.4,
+      bunnyHop: true,
+      infiniteAmmo: true,
+      atmosphere: "sunset",
+    },
+  },
   juggernaut_night: {
     id: "juggernaut_night",
     label: "Night Ops Spec-Ops",
-    description: "Moonlit night compound, vampiric healing, tactical carbine focus.",
+    description: "Moonlit night compound, vampiric healing, flashbangs & laser tracers.",
     mods: {
       atmosphere: "night_ops",
       vampiricHealing: true,
@@ -104,7 +119,7 @@ export const MOD_PRESETS: Record<string, ModPreset> = {
   speed_shotguns: {
     id: "speed_shotguns",
     label: "Hyper Shotguns",
-    description: "1.7x speed, bunny hop, Nova shotguns + impulse shock grenades in a sandstorm.",
+    description: "1.7x speed, bunny hop, Nova shotguns + impulse grenades in a sandstorm.",
     mods: {
       moveSpeed: 1.7,
       bunnyHop: true,
@@ -127,6 +142,8 @@ export function mergeMods(current: GameMods, patch: Partial<GameMods>): GameMods
     next.moveSpeed = clamp(Number(patch.moveSpeed.toFixed(2)), 0.5, 2.5);
   if (typeof patch.jumpPower === "number" && Number.isFinite(patch.jumpPower))
     next.jumpPower = clamp(Number(patch.jumpPower.toFixed(2)), 0.5, 3.0);
+  if (typeof patch.playerScale === "number" && Number.isFinite(patch.playerScale))
+    next.playerScale = clamp(Number(patch.playerScale.toFixed(2)), 0.35, 2.2);
   if (typeof patch.bunnyHop === "boolean") next.bunnyHop = patch.bunnyHop;
   if (typeof patch.damageMultiplier === "number" && Number.isFinite(patch.damageMultiplier))
     next.damageMultiplier = clamp(Number(patch.damageMultiplier.toFixed(2)), 0.25, 5.0);
@@ -159,6 +176,7 @@ export function activeModChips(mods: GameMods): string[] {
   if (Math.abs(mods.gravity - 1) > 0.05) chips.push(`GRAV ${mods.gravity}x`);
   if (Math.abs(mods.moveSpeed - 1) > 0.05) chips.push(`SPEED ${mods.moveSpeed}x`);
   if (Math.abs(mods.jumpPower - 1) > 0.05) chips.push(`JUMP ${mods.jumpPower}x`);
+  if (Math.abs(mods.playerScale - 1) > 0.05) chips.push(`SCALE ${mods.playerScale}x`);
   if (mods.bunnyHop) chips.push("BHOP");
   if (Math.abs(mods.damageMultiplier - 1) > 0.05) chips.push(`DMG ${mods.damageMultiplier}x`);
   if (Math.abs(mods.fireRateMultiplier - 1) > 0.05) chips.push(`ROF ${mods.fireRateMultiplier}x`);
@@ -167,90 +185,142 @@ export function activeModChips(mods: GameMods): string[] {
   if (mods.headshotsOnly) chips.push("HS ONLY");
   if (mods.vampiricHealing) chips.push("VAMPIRIC");
   if (mods.bigHeadMode) chips.push("BIG HEADS");
-  if (mods.forceWeapon) chips.push(`${mods.forceWeapon.toUpperCase()} ONLY`);
+  if (mods.forceWeapon) chips.push(`${mods.forceWeapon.replace("_", " ").toUpperCase()} ONLY`);
   if (!mods.grenadesEnabled) chips.push("NO NADES");
   else if (mods.grenadeType !== "frag" || mods.grenadeKey !== "G" || mods.grenadeCooldown !== 6) {
     chips.push(`${mods.grenadeKey}: ${mods.grenadeType.toUpperCase()} (${mods.grenadeCooldown}s)`);
   }
-  if (mods.bulletTracers !== "classic") chips.push(`${mods.bulletTracers.replace("_", " ").toUpperCase()}`);
+  if (mods.bulletTracers !== "classic") chips.push(mods.bulletTracers.replace("_", " ").toUpperCase());
   return chips;
 }
 
 export type ParsedModAction =
   | { type: "patch"; patch: Partial<GameMods>; summary: string }
-  | { type: "spawn"; kind: MapObjectKind; zone: ZoneId; summary: string }
-  | { type: "clear_objects"; summary: string }
+  | { type: "player_override"; override: PlayerModOverride; summary: string }
+  | { type: "spawn"; spec: SpawnObjectSpec; summary: string }
+  | { type: "clear_objects"; kind?: MapObjectKind; summary: string }
   | { type: "preset"; preset: string; summary: string }
+  | { type: "undo"; summary: string }
   | { type: "reset"; summary: string };
 
-function parseZone(text: string): ZoneId {
+function parseZoneExplicit(text: string): ZoneId | undefined {
   if (/\blong\s*a\b/i.test(text)) return "LONG_A";
-  if (/\bcatwalk\b|\bshort\b/i.test(text)) return "CATWALK";
+  if (/\bcatwalk\b|\bshort\b|\bbalcony\b/i.test(text)) return "CATWALK";
   if (/\btunnels?\b/i.test(text)) return "TUNNELS";
-  if (/\ba[\s-]*site\b|\bsite\s*a\b|\bon\s+a\b|\bat\s+a\b/i.test(text)) return "A_SITE";
-  if (/\bb[\s-]*site\b|\bsite\s*b\b|\bon\s+b\b|\bat\s+b\b/i.test(text)) return "B_SITE";
+  if (/\ba[\s-]*site\b|\bsite\s*a\b|\bon\s+a\b|\bat\s+a\b|\bin\s+a\b/i.test(text)) return "A_SITE";
+  if (/\bb[\s-]*site\b|\bsite\s*b\b|\bon\s+b\b|\bat\s+b\b|\bin\s+b\b/i.test(text)) return "B_SITE";
   if (/\bwarden/i.test(text)) return "WARDENS_SPAWN";
   if (/\braider/i.test(text)) return "RAIDERS_SPAWN";
-  return "MID";
+  if (/\bmid\b/i.test(text)) return "MID";
+  return undefined;
 }
 
-/**
- * Natural-language live mod parser for the in-game Mod Console.
- * Handles commands like:
- * - "make it so g throws a grenade" / "make q throw cluster grenades"
- * - "low gravity" / "moon gravity" / "gravity 0.3"
- * - "night mode" / "cyber neon" / "sunset" / "sandstorm"
- * - "spawn jump pad mid" / "spawn turret on a" / "spawn heal zone b" / "spawn barrel mid"
- * - "snipers only" / "instagib" / "big heads" / "infinite ammo" / "bunny hop" / "reset"
- */
-export function parseModCommand(raw: string): ParsedModAction | null {
+function parseObjectKind(text: string): MapObjectKind | null {
+  if (/\bjump\s*pad|trampoline|bounce\s*pad|launch\s*pad/i.test(text)) return "jump_pad";
+  if (/\bstairs?|staircase|steps\b/i.test(text)) return "stairs";
+  if (/\bramp|slope|bridge\b/i.test(text)) return "ramp";
+  if (/\bplatform|roof\s*deck|ledge\b/i.test(text)) return "platform";
+  if (/\bheal|med\s*zone|health\s*pad/i.test(text)) return "heal_zone";
+  if (/\bturret|sentry/i.test(text)) return "turret";
+  if (/\bbarrel|explosive/i.test(text)) return "explosive_barrel";
+  if (/\bwall|barrier|cover\b/i.test(text)) return "wall";
+  if (/\bcrate|box\b/i.test(text)) return "crate";
+  return null;
+}
+
+function parseSingleClause(raw: string): ParsedModAction[] {
   const text = raw.trim();
-  if (!text) return null;
+  if (!text) return [];
   const low = text.toLowerCase();
 
-  if (/^(reset|default|classic|normal)(\s+mods|\s+game)?$/i.test(low)) {
-    return { type: "reset", summary: "Reset to Classic Sunfall rules" };
+  if (/^undo(\s+last|\s+mod)?$/i.test(low)) {
+    return [{ type: "undo", summary: "Undid last live modification" }];
+  }
+
+  if (/^(reset|default|classic|normal)(\s+mods|\s+game|\s+all)?$/i.test(low)) {
+    return [{ type: "reset", summary: "Reset to Classic Sunfall rules" }];
   }
 
   for (const preset of Object.values(MOD_PRESETS)) {
-    if (low === preset.id || low.includes(preset.id.replace("_", " ")) || low.includes(preset.label.toLowerCase())) {
-      return { type: "preset", preset: preset.id, summary: `Preset: ${preset.label}` };
+    if (low === preset.id || low === preset.id.replace("_", " ") || low === preset.label.toLowerCase()) {
+      return [{ type: "preset", preset: preset.id, summary: `Preset: ${preset.label}` }];
     }
   }
 
-  if (/\b(clear|remove)\b.*\b(objects|props|crates|walls|turrets|pads)\b/i.test(low)) {
-    return { type: "clear_objects", summary: "Cleared all spawned map objects" };
+  // Selective or full object removal ("remove turrets", "clear jump pads", "clear objects")
+  if (/\b(clear|remove|delete)\b/i.test(low)) {
+    const kind = parseObjectKind(low);
+    if (kind) {
+      return [{ type: "clear_objects", kind, summary: `Removed ${kind.replace("_", " ")}(s)` }];
+    }
+    if (/\b(objects?|props?|all|everything|map)\b/i.test(low)) {
+      return [{ type: "clear_objects", summary: "Cleared all spawned map objects" }];
+    }
   }
 
-  if (/\b(spawn|add|place|put|drop)\b/i.test(low)) {
-    const zone = parseZone(low);
-    let kind: MapObjectKind | null = null;
-    if (/jump\s*pad|bounce|launch/i.test(low)) kind = "jump_pad";
-    else if (/heal|med|health/i.test(low)) kind = "heal_zone";
-    else if (/turret|sentry/i.test(low)) kind = "turret";
-    else if (/barrel|explosive/i.test(low)) kind = "explosive_barrel";
-    else if (/wall|barrier|cover/i.test(low)) kind = "wall";
-    else if (/crate|box/i.test(low)) kind = "crate";
+  const actions: ParsedModAction[] = [];
+
+  // Personal weapon / buff requests ("give me a rocket launcher", "give me a laser sword", "make me tiny")
+  if (/\b(give\s+me|equip\s+me|i\s+want|hand\s+me)\b/i.test(low)) {
+    let personalWeapon: WeaponId | null = null;
+    if (/\brocket\s*launcher|rpg|bazooka/i.test(low)) personalWeapon = "rocket_launcher";
+    else if (/\blaser\s*sword|katana|lightsaber|plasma\s*blade|sword/i.test(low)) personalWeapon = "laser_blade";
+    else if (/\bsniper|awp\b/i.test(low)) personalWeapon = "sniper";
+    else if (/\bshotgun|nova\b/i.test(low)) personalWeapon = "shotgun";
+    else if (/\bdeagle|desert\s*eagle\b/i.test(low)) personalWeapon = "deagle";
+    else if (/\brifle|ak\b/i.test(low)) personalWeapon = "rifle";
+    else if (/\bcarbine|m4\b/i.test(low)) personalWeapon = "carbine";
+
+    if (personalWeapon) {
+      actions.push({
+        type: "player_override",
+        override: { weapon: personalWeapon },
+        summary: `Equipped personal ${personalWeapon.replace("_", " ")}`,
+      });
+    }
+  }
+
+  // Spawn geometry / objects (supports crosshair-relative "here", "where I'm looking", "to the roof", or explicit zone!)
+  if (/\b(spawn|add|place|put|drop|build|create)\b/i.test(low)) {
+    const kind = parseObjectKind(low);
     if (kind) {
-      return { type: "spawn", kind, zone, summary: `Spawned ${kind.replace("_", " ")} at ${zone.replace("_", " ")}` };
+      const zone = parseZoneExplicit(low);
+      const wantsRoofHeight = /\broof|balcony|high|tall\b/i.test(low);
+      const atCrosshair = !zone || /\bhere|looking|crosshair|in\s+front|there\b/i.test(low);
+      const spec: SpawnObjectSpec = {
+        kind,
+        ...(zone ? { zone } : {}),
+        atCrosshair,
+        ...(wantsRoofHeight && (kind === "ramp" || kind === "stairs") ? { h: 5.4, d: 8.5, w: 3.4 } : {}),
+        ...(kind === "jump_pad" && /\btrampoline|super|mega|huge/i.test(low) ? { bouncePower: 18 } : {}),
+      };
+      actions.push({
+        type: "spawn",
+        spec,
+        summary: `Built ${kind.replace("_", " ")}${zone ? ` at ${zone.replace("_", " ")}` : " at crosshair"}`,
+      });
     }
   }
 
   const patch: Partial<GameMods> = {};
   const notes: string[] = [];
 
-  // Keybind + grenade rules (honoring the tweet: "make it so g throws a grenade")
-  const keyMatch = /\b(?:make(?:\s+it)?(?:\s+so)?|bind)\s+([a-z])\s+(?:throws?|to\s+throw)\b/i.exec(low);
+  // Keybind + grenade rules: handles "make it so g throws...", "bind q to grenade", "q throws grenades"
+  const keyMatch =
+    /\b(?:make(?:\s+it)?(?:\s+so)?|bind|set)\s+([a-z])\s+(?:throws?|to\s+(?:throw\s+)?(?:a\s+)?(?:frag|cluster|smoke|flash|impulse|grenade)|as\s+grenade)/i.exec(
+      low,
+    ) ?? /\bbind\s+grenade\s+to\s+([a-z])\b/i.exec(low);
   if (keyMatch) {
     patch.grenadesEnabled = true;
     patch.grenadeKey = keyMatch[1].toUpperCase();
     notes.push(`${patch.grenadeKey} throws grenades`);
   }
+
   if (/\bcluster\b/i.test(low)) {
     patch.grenadesEnabled = true;
     patch.grenadeType = "cluster";
     notes.push("Cluster grenades");
-  } else if (/\bsmoke\b/i.test(low)) {
+  } else if (/\bsmoke\b/i.test(low) && !/\bspawn|build/i.test(low)) {
     patch.grenadesEnabled = true;
     patch.grenadeType = "smoke";
     notes.push("Smoke grenades");
@@ -258,22 +328,46 @@ export function parseModCommand(raw: string): ParsedModAction | null {
     patch.grenadesEnabled = true;
     patch.grenadeType = "flash";
     notes.push("Flashbangs");
-  } else if (/\bimpulse|shock|rocket\s*jump/i.test(low)) {
+  } else if (/\bimpulse|shock\s*grenade/i.test(low)) {
     patch.grenadesEnabled = true;
     patch.grenadeType = "impulse";
-    notes.push("Impulse shock grenades");
-  } else if (/\bfrag|grenade\b/i.test(low) && !patch.grenadeType && !/\bno\s+grenade/i.test(low)) {
+    notes.push("Impulse grenades");
+  } else if (/\bfrag|grenade\b/i.test(low) && !patch.grenadeType && !/\bno\s+grenade|disable\s+grenade/i.test(low)) {
     patch.grenadesEnabled = true;
     patch.grenadeType = "frag";
-    if (!keyMatch) notes.push("HE Frag grenades enabled");
+    if (!keyMatch) notes.push("HE Frag grenades");
   }
   if (/\bno\s+grenade|disable\s+grenade/i.test(low)) {
     patch.grenadesEnabled = false;
     notes.push("Grenades disabled");
   }
-  if (/\bfast\s+grenade|spam\s+grenade|instant\s+grenade/i.test(low)) {
+
+  // Explicit grenade cooldown ("with a 2-second cooldown", "2s cooldown", "cooldown 1.5")
+  const cdMatch =
+    /\b(\d+(?:\.\d+)?)\s*(?:-?\s*seconds?|s)\s+cooldown\b/i.exec(low) ??
+    /\bcooldown\s*(?:of|to|=)?\s*(\d+(?:\.\d+)?)\s*s?\b/i.exec(low);
+  if (cdMatch) {
+    patch.grenadeCooldown = Number(cdMatch[1]);
+    notes.push(`${patch.grenadeCooldown}s grenade cooldown`);
+  } else if (/\bfast\s+grenade|spam\s+grenade|instant\s+grenade/i.test(low)) {
     patch.grenadeCooldown = 1.5;
     notes.push("1.5s grenade cooldown");
+  }
+
+  // Player scale ("make everyone tiny", "tiny players", "giant mode", "scale 0.5")
+  const scaleNum = /\bscale\s*(?:=|to|x)?\s*(\d+(?:\.\d+)?)/i.exec(low);
+  if (scaleNum) {
+    patch.playerScale = Number(scaleNum[1]);
+    notes.push(`Player scale ${patch.playerScale}x`);
+  } else if (/\btiny|mini|ant\s*man|small\s+players|shrink/i.test(low)) {
+    patch.playerScale = 0.48;
+    notes.push("Tiny players (0.48x)");
+  } else if (/\bgiant|huge\s+players|titan/i.test(low)) {
+    patch.playerScale = 1.75;
+    notes.push("Giant players (1.75x)");
+  } else if (/\bnormal\s+size/i.test(low)) {
+    patch.playerScale = 1.0;
+    notes.push("Normal player size");
   }
 
   // Gravity & movement
@@ -314,22 +408,30 @@ export function parseModCommand(raw: string): ParsedModAction | null {
     notes.push("Bunny-hop enabled");
   }
 
-  // Weapons & combat
-  if (/\bsnipers?\s+only|awp\s+only/i.test(low)) {
-    patch.forceWeapon = "sniper";
-    notes.push("Snipers only");
-  } else if (/\bshotguns?\s+only/i.test(low)) {
-    patch.forceWeapon = "shotgun";
-    notes.push("Shotguns only");
-  } else if (/\bdeagles?\s+only|pistols?\s+only/i.test(low)) {
-    patch.forceWeapon = "deagle";
-    notes.push("Deagles only");
-  } else if (/\brifles?\s+only|ak\s+only/i.test(low)) {
-    patch.forceWeapon = "rifle";
-    notes.push("Rifles only");
-  } else if (/\ball\s+weapons|unlock\s+weapons/i.test(low)) {
-    patch.forceWeapon = null;
-    notes.push("All weapons unlocked");
+  // Global forced weapons (only when NOT a personal "give me" command)
+  if (!actions.some((a) => a.type === "player_override")) {
+    if (/\brockets?\s+only|rpgs?\s+only/i.test(low)) {
+      patch.forceWeapon = "rocket_launcher";
+      notes.push("Rocket Launchers only");
+    } else if (/\bswords?\s+only|katanas?\s+only|blades?\s+only/i.test(low)) {
+      patch.forceWeapon = "laser_blade";
+      notes.push("Plasma Katanas only");
+    } else if (/\bsnipers?\s+only|awp\s+only/i.test(low)) {
+      patch.forceWeapon = "sniper";
+      notes.push("Snipers only");
+    } else if (/\bshotguns?\s+only/i.test(low)) {
+      patch.forceWeapon = "shotgun";
+      notes.push("Shotguns only");
+    } else if (/\bdeagles?\s+only|pistols?\s+only/i.test(low)) {
+      patch.forceWeapon = "deagle";
+      notes.push("Deagles only");
+    } else if (/\brifles?\s+only|ak\s+only/i.test(low)) {
+      patch.forceWeapon = "rifle";
+      notes.push("Rifles only");
+    } else if (/\ball\s+weapons|unlock\s+weapons/i.test(low)) {
+      patch.forceWeapon = null;
+      notes.push("All weapons unlocked");
+    }
   }
 
   if (/\binstagib|one\s*shot|1\s*shot/i.test(low)) {
@@ -361,21 +463,21 @@ export function parseModCommand(raw: string): ParsedModAction | null {
     notes.push(patch.bigHeadMode ? "Big Head mode ON" : "Big Head mode OFF");
   }
 
-  // Tracers & Atmosphere
+  // Tracers (don't trigger neon_laser if user asked for a laser sword!)
   if (/\brainbow/i.test(low)) {
     patch.bulletTracers = "rainbow";
     notes.push("Rainbow tracers");
-  } else if (/\bplasma/i.test(low)) {
+  } else if (/\bplasma\s+tracer/i.test(low)) {
     patch.bulletTracers = "plasma";
     notes.push("Plasma tracers");
-  } else if (/\blaser|neon\s+tracer/i.test(low)) {
+  } else if (/\b(?:neon\s+tracer|laser\s+tracer|laser\s+bullets?)\b/i.test(low)) {
     patch.bulletTracers = "neon_laser";
     notes.push("Neon laser tracers");
   }
 
   const atmoMap: [RegExp, AtmosphereId, string][] = [
     [/\bnight(\s*ops|\s*mode)?\b|\bdark\b/i, "night_ops", "Night Ops lighting"],
-    [/\bcyber|neon|synth/i, "cyber_neon", "Cyber Neon world"],
+    [/\bcyber|neon\s+mode|synth/i, "cyber_neon", "Cyber Neon world"],
     [/\bsunset|dusk|evening/i, "sunset", "Golden Sunset lighting"],
     [/\bsandstorm|dust\s*storm|fog/i, "sandstorm", "Desert Sandstorm"],
     [/\bday(light)?|sunfall|sunny/i, "sunfall", "Sunfall daylight"],
@@ -388,14 +490,43 @@ export function parseModCommand(raw: string): ParsedModAction | null {
     }
   }
 
-  if (notes.length === 0) return null;
-  return { type: "patch", patch, summary: notes.join(" · ") };
+  if (notes.length > 0) {
+    actions.push({ type: "patch", patch, summary: notes.join(" · ") });
+  }
+  return actions;
 }
 
-export function isValidGrenade(g: string): g is GrenadeType {
-  return (GRENADES as readonly string[]).includes(g);
+/**
+ * Multi-clause live mod parser!
+ * Splits compound requests like "spawn a jump pad in Mid and a turret on A" or
+ * "build a ramp here and give me a rocket launcher" so every part executes accurately.
+ */
+export function parseModCommands(raw: string): ParsedModAction[] {
+  const cleaned = raw.trim();
+  if (!cleaned) return [];
+
+  // Split on ";", ",", or " and " / " also " / " plus "
+  const parts = cleaned.split(/\s*(?:;|,(?!\d)|\band\b|\balso\b|\bplus\b)\s*/i).filter(Boolean);
+
+  // Preserve leading verb for ellipted second clauses like "spawn a jump pad in Mid and a turret on A"
+  let leadVerb = "";
+  const results: ParsedModAction[] = [];
+
+  for (const part of parts) {
+    const verbMatch = /^(spawn|add|place|put|drop|build|create|give\s+me|remove|clear)\b/i.exec(part);
+    if (verbMatch) leadVerb = verbMatch[1];
+
+    let parsed = parseSingleClause(part);
+    if (parsed.length === 0 && leadVerb) {
+      parsed = parseSingleClause(`${leadVerb} ${part}`);
+    }
+    results.push(...parsed);
+  }
+
+  return results;
 }
 
-export function isValidWeapon(w: string): w is WeaponId {
-  return (WEAPONS as readonly string[]).includes(w);
+/** Backwards-compatible single-result wrapper. */
+export function parseModCommand(raw: string): ParsedModAction | null {
+  return parseModCommands(raw)[0] ?? null;
 }

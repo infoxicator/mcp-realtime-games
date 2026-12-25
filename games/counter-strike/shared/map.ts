@@ -1,4 +1,4 @@
-import type { DynamicMapObject, Team, Vec3, ZoneId } from "./protocol";
+import type { DynamicMapObject, GrenadeEntity, Team, Vec3, ZoneId } from "./protocol";
 
 export interface Box3D {
   id: string;
@@ -8,9 +8,32 @@ export interface Box3D {
   maxY: number;
   minZ: number;
   maxZ: number;
-  material: "sandstone" | "plaster" | "crate" | "container_olive" | "container_rust" | "concrete" | "wood" | "arch" | "sandbags";
+  material:
+    | "sandstone"
+    | "plaster"
+    | "crate"
+    | "container_olive"
+    | "container_rust"
+    | "concrete"
+    | "wood"
+    | "arch"
+    | "sandbags"
+    | "balcony";
   siteMark?: "A" | "B";
   walkableTop?: boolean;
+}
+
+/** Oriented walkable ramp or staircase surface. */
+export interface RampSurface {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  rotY: number; // local -Z is low end (y), local +Z is high end (y + h)
+  stepped?: boolean;
 }
 
 export interface ZoneDef {
@@ -101,12 +124,12 @@ export const ZONE_DEFS: Record<ZoneId, ZoneDef> = {
   },
   CATWALK: {
     id: "CATWALK",
-    label: "A Short / Catwalk",
-    shortLabel: "CATWALK",
-    x: 10,
+    label: "A Balcony / Catwalk",
+    shortLabel: "A BALCONY",
+    x: 15,
     z: -8,
-    minX: 6,
-    maxX: 15,
+    minX: 7,
+    maxX: 20,
     minZ: -15,
     maxZ: -1,
   },
@@ -172,9 +195,8 @@ function box(
 }
 
 /**
- * SUNFALL — Dust II / Mirage-inspired tactical 3-lane compound.
- * Balanced sightlines, clean A/B bombsites, Mid double-doors, Long A corridor, B Tunnels,
- * plus crates, shipping containers, pillars, and sandbag cover.
+ * SUNFALL v2 — Mediterranean tactical compound with playable balconies, walkable ramps,
+ * distinct A-site bell tower & B-site radar landmarks, and balanced 3-lane sightlines.
  */
 export const MAP_BOXES: Box3D[] = [
   // Outer fortress perimeter walls
@@ -183,85 +205,124 @@ export const MAP_BOXES: Box3D[] = [
   box("wall-west", -36, 0, 2, 8.5, 74, "sandstone"),
   box("wall-east", 36, 0, 2, 8.5, 74, "sandstone"),
 
-  // North/South spawn flanking arches & protection cover
-  box("w-spawn-cover-l", -7, -23, 3.2, 1.5, 1.2, "sandbags", { walkableTop: true }),
-  box("w-spawn-cover-r", 7, -23, 3.2, 1.5, 1.2, "sandbags", { walkableTop: true }),
-  box("r-spawn-cover-l", -7, 23, 3.2, 1.5, 1.2, "sandbags", { walkableTop: true }),
-  box("r-spawn-cover-r", 7, 23, 3.2, 1.5, 1.2, "sandbags", { walkableTop: true }),
+  // Spawn tactical cover
+  box("w-spawn-cover-l", -7, -23, 3.2, 1.45, 1.2, "sandbags", { walkableTop: true }),
+  box("w-spawn-cover-r", 7, -23, 3.2, 1.45, 1.2, "sandbags", { walkableTop: true }),
+  box("r-spawn-cover-l", -7, 23, 3.2, 1.45, 1.2, "sandbags", { walkableTop: true }),
+  box("r-spawn-cover-r", 7, 23, 3.2, 1.45, 1.2, "sandbags", { walkableTop: true }),
 
-  // Divider wall between B Site / Tunnels and Mid (x = -12) with 3 wide tactical doorways:
-  // North connector (-26..-20), Mid-to-B archway (-8..-2), South tunnel entry (+14..+22)
-  box("div-w-north", -12, -31, 2, 6.2, 8, "sandstone"),
-  box("div-w-upper", -12, -14, 2, 6.2, 12, "plaster", { siteMark: "B" }),
-  box("div-w-lower", -12, 6, 2, 6.2, 16, "sandstone"),
-  box("div-w-south", -12, 29, 2, 6.2, 12, "sandstone"),
-  // Overhead arch lintels on West divider (decorative high geometry, players walk under!)
-  box("arch-w-mid", -12, -5, 2.2, 2.2, 6.2, "arch", { minY: 4.0 }),
+  // West divider wall (Mid <-> B Site / Tunnels) with 3 wide doorways
+  box("div-w-north", -12, -31, 2, 6.2, 8, "sandstone", { walkableTop: true }),
+  box("div-w-upper", -12, -15, 2, 6.2, 10, "plaster", { siteMark: "B", walkableTop: true }),
+  box("div-w-lower", -12, 6, 2, 6.2, 16, "sandstone", { walkableTop: true }),
+  box("div-w-south", -12, 29, 2, 6.2, 12, "sandstone", { walkableTop: true }),
+  box("arch-w-mid", -12, -5.5, 2.2, 1.9, 9.2, "arch", { minY: 4.3, walkableTop: true }),
 
-  // Divider wall between A Site / Long A and Mid (x = +12) with 3 wide tactical doorways:
-  // North CT-to-A (-26..-20), Catwalk-to-A (-10..-2), South Long-A entry (+14..+22)
-  box("div-e-north", 12, -31, 2, 6.2, 8, "sandstone"),
-  box("div-e-upper", 12, -15, 2, 6.2, 10, "plaster", { siteMark: "A" }),
-  box("div-e-lower", 12, 6, 2, 6.2, 16, "sandstone"),
-  box("div-e-south", 12, 29, 2, 6.2, 12, "sandstone"),
-  box("arch-e-cat", 12, -6, 2.2, 2.2, 8.2, "arch", { minY: 4.0 }),
+  // East divider wall (Mid <-> A Site / Long A) with 3 wide doorways
+  box("div-e-north", 12, -31, 2, 6.2, 8, "sandstone", { walkableTop: true }),
+  box("div-e-upper", 12, -16, 2, 6.2, 8, "plaster", { siteMark: "A", walkableTop: true }),
+  box("div-e-lower", 12, 6, 2, 6.2, 16, "sandstone", { walkableTop: true }),
+  box("div-e-south", 12, 29, 2, 6.2, 12, "sandstone", { walkableTop: true }),
+  box("arch-e-cat", 12, -6, 2.2, 1.9, 10.2, "arch", { minY: 4.3, walkableTop: true }),
 
-  // Mid Courtyard tactical structures (double doors + central fountain cover + sniper boxes)
-  box("mid-door-l", -4.8, -11, 5.2, 5.2, 1.4, "wood"),
-  box("mid-door-r", 4.8, -11, 5.2, 5.2, 1.4, "wood"),
-  box("mid-door-lintel", 0, -11, 4.8, 1.6, 1.6, "arch", { minY: 3.6 }),
-  box("mid-fountain", 0, 2, 4.4, 1.45, 4.4, "concrete", { walkableTop: true }),
-  box("mid-crate-w", -7.5, 8, 2.2, 2.1, 2.2, "crate", { walkableTop: true }),
-  box("mid-crate-e", 7.5, -2, 2.2, 2.1, 2.2, "crate", { walkableTop: true }),
-  box("mid-pillar-s", 0, 14, 2.2, 5.4, 2.2, "sandstone"),
+  // Playable elevated A-Site Balcony & Catwalk platform (y = 2.4m!)
+  box("a-balcony-deck", 16.5, -7.2, 6.6, 0.45, 4.4, "balcony", { minY: 1.95, walkableTop: true }),
+  box("a-balcony-rail", 19.6, -7.2, 0.35, 1.0, 4.4, "sandstone", { minY: 2.4 }),
+
+  // Playable elevated B-Site Overlook Balcony (y = 2.4m!)
+  box("b-balcony-deck", -16.5, -7.2, 6.6, 0.45, 4.4, "balcony", { minY: 1.95, walkableTop: true }),
+  box("b-balcony-rail", -19.6, -7.2, 0.35, 1.0, 4.4, "sandstone", { minY: 2.4 }),
+
+  // Mid Courtyard structures (double doors + central fountain cover + crates)
+  box("mid-door-l", -5.0, -11.5, 4.8, 5.0, 1.2, "wood"),
+  box("mid-door-r", 5.0, -11.5, 4.8, 5.0, 1.2, "wood"),
+  box("mid-door-lintel", 0, -11.5, 5.6, 1.4, 1.5, "arch", { minY: 3.6, walkableTop: true }),
+  box("mid-fountain", 0, 2, 4.2, 1.35, 4.2, "concrete", { walkableTop: true }),
+  box("mid-crate-w", -7.5, 8, 2.2, 2.0, 2.2, "crate", { walkableTop: true }),
+  box("mid-crate-e", 7.5, 4, 2.2, 2.0, 2.2, "crate", { walkableTop: true }),
+  box("mid-pillar-s", 0, 14, 2.2, 5.4, 2.2, "sandstone", { walkableTop: true }),
 
   // Bombsite A (East courtyard: x 12..35, z -35..-2)
-  box("a-site-wall-s", 20, -2, 12, 5.5, 2, "sandstone"), // separates Long A from A Site (wide entry x: 26..35)
-  box("a-site-crate-1", 23, -15, 2.6, 2.4, 2.6, "crate", { walkableTop: true }),
-  box("a-site-crate-2", 25.4, -14.2, 1.6, 1.25, 1.6, "crate", { walkableTop: true }),
-  box("a-site-container", 29.5, -25, 4.2, 3.0, 7.6, "container_rust", { walkableTop: true }),
-  box("a-site-pillar", 17.5, -22, 2.4, 6.0, 2.4, "plaster", { siteMark: "A" }),
-  box("a-site-sandbags", 18, -9, 3.4, 1.35, 1.2, "sandbags", { walkableTop: true }),
+  box("a-site-wall-s", 20, -2, 12, 5.4, 2, "sandstone", { walkableTop: true }),
+  box("a-site-crate-1", 23.5, -15, 2.6, 2.3, 2.6, "crate", { walkableTop: true }),
+  box("a-site-crate-2", 26.0, -14.2, 1.6, 1.2, 1.6, "crate", { walkableTop: true }),
+  box("a-site-container", 30.0, -25, 4.0, 2.9, 7.6, "container_rust", { walkableTop: true }),
+  box("a-site-pillar", 17.5, -23, 2.4, 6.2, 2.4, "plaster", { siteMark: "A", walkableTop: true }),
+  box("a-site-sandbags", 21.5, -9, 3.2, 1.3, 1.1, "sandbags", { walkableTop: true }),
 
   // Long A (East boulevard: x 12..35, z 2..35)
-  box("long-a-bunker", 22, 13, 3.2, 3.6, 5.2, "sandstone"),
-  box("long-a-crate-1", 30.5, 6, 2.4, 2.2, 2.4, "crate", { walkableTop: true }),
-  box("long-a-crate-2", 17.5, 22, 2.4, 2.0, 2.4, "crate", { walkableTop: true }),
-  box("long-a-barrier", 29, 21, 3.8, 1.35, 1.1, "concrete", { walkableTop: true }),
+  box("long-a-bunker", 22, 13, 3.2, 3.6, 5.2, "sandstone", { walkableTop: true }),
+  box("long-a-crate-1", 30.5, 6, 2.4, 2.1, 2.4, "crate", { walkableTop: true }),
+  box("long-a-crate-2", 17.5, 22, 2.4, 1.9, 2.4, "crate", { walkableTop: true }),
+  box("long-a-barrier", 29, 21, 3.8, 1.3, 1.1, "concrete", { walkableTop: true }),
 
   // Bombsite B (West fortress: x -35..-12, z -35..-2)
-  box("b-site-wall-s", -20, -2, 12, 5.5, 2, "sandstone"), // separates Tunnels from B Site (wide entry x: -35..-26)
-  box("b-site-container", -24, -15, 3.4, 2.9, 6.8, "container_olive", { walkableTop: true }),
-  box("b-site-crate-1", -17.5, -23, 2.5, 2.3, 2.5, "crate", { walkableTop: true }),
-  box("b-site-crate-2", -30.5, -25, 2.5, 2.2, 2.5, "crate", { walkableTop: true }),
-  box("b-site-sandbags", -30, -10, 3.4, 1.35, 1.2, "sandbags", { walkableTop: true }),
-  box("b-site-pillar", -18, -9, 2.2, 5.6, 2.2, "plaster", { siteMark: "B" }),
+  box("b-site-wall-s", -20, -2, 12, 5.4, 2, "sandstone", { walkableTop: true }),
+  box("b-site-container", -24, -15.5, 3.4, 2.8, 6.8, "container_olive", { walkableTop: true }),
+  box("b-site-crate-1", -17.5, -23, 2.5, 2.2, 2.5, "crate", { walkableTop: true }),
+  box("b-site-crate-2", -30.5, -25, 2.5, 2.1, 2.5, "crate", { walkableTop: true }),
+  box("b-site-sandbags", -30, -10, 3.4, 1.3, 1.1, "sandbags", { walkableTop: true }),
+  box("b-site-pillar", -21.5, -9, 2.2, 5.6, 2.2, "plaster", { siteMark: "B", walkableTop: true }),
 
   // B Tunnels (West lane: x -35..-12, z 2..35)
-  box("tunnels-roof", -24, 14, 18, 1.2, 14, "arch", { minY: 4.8 }),
-  box("tunnels-pillar-1", -23, 12, 2.6, 4.8, 2.6, "sandstone"),
-  box("tunnels-crate-1", -30.5, 20, 2.2, 2.1, 2.2, "crate", { walkableTop: true }),
+  box("tunnels-roof", -24, 14, 18, 1.1, 14, "arch", { minY: 4.9, walkableTop: true }),
+  box("tunnels-pillar-1", -23, 12, 2.6, 4.9, 2.6, "sandstone"),
+  box("tunnels-crate-1", -30.5, 20, 2.2, 2.0, 2.2, "crate", { walkableTop: true }),
   box("tunnels-crate-2", -17.5, 19, 2.2, 1.8, 2.2, "crate", { walkableTop: true }),
-  box("tunnels-barrier", -29, 6, 3.2, 1.3, 1.1, "sandbags", { walkableTop: true }),
+  box("tunnels-barrier", -29, 6, 3.2, 1.25, 1.1, "sandbags", { walkableTop: true }),
 ];
 
-/** Dynamic objects that physically block movement/shots. */
+/** Static walkable ramps leading from Mid up onto A Balcony and B Overlook Balcony! */
+export const MAP_RAMPS: RampSurface[] = [
+  // Mid -> A Balcony (rises from x=7.4 to x=13.2 along +X; rotY = Math.PI/2 maps local +Z to +X)
+  { id: "ramp-mid-a", x: 10.3, y: 0, z: -7.2, w: 3.4, h: 2.4, d: 5.8, rotY: Math.PI / 2, stepped: true },
+  // Mid -> B Balcony (rises from x=-7.4 to x=-13.2 along -X; rotY = -Math.PI/2 maps local +Z to -X)
+  { id: "ramp-mid-b", x: -10.3, y: 0, z: -7.2, w: 3.4, h: 2.4, d: 5.8, rotY: -Math.PI / 2, stepped: true },
+];
+
 export function dynamicObjectBoxes(objects: DynamicMapObject[]): Box3D[] {
   const out: Box3D[] = [];
   for (const obj of objects) {
-    if (obj.kind === "crate") {
-      out.push(box(obj.id, obj.x, obj.z, 2.2, 2.1, 2.2, "crate", { minY: obj.y, walkableTop: true }));
+    if (obj.kind === "crate" || obj.kind === "platform") {
+      out.push(box(obj.id, obj.x, obj.z, obj.w, obj.h, obj.d, obj.kind === "platform" ? "balcony" : "crate", {
+        minY: obj.y,
+        walkableTop: true,
+      }));
     } else if (obj.kind === "wall") {
-      out.push(box(obj.id, obj.x, obj.z, 4.4, 2.8, 0.9, "concrete", { minY: obj.y, walkableTop: true }));
+      // Axis-aligned footprint for rotated wall
+      const c = Math.abs(Math.cos(obj.rotY));
+      const s = Math.abs(Math.sin(obj.rotY));
+      const aw = obj.w * c + obj.d * s;
+      const ad = obj.w * s + obj.d * c;
+      out.push(box(obj.id, obj.x, obj.z, aw, obj.h, ad, "concrete", { minY: obj.y, walkableTop: true }));
     } else if (obj.kind === "explosive_barrel") {
-      out.push(box(obj.id, obj.x, obj.z, 1.0, 1.4, 1.0, "container_rust", { minY: obj.y }));
+      out.push(box(obj.id, obj.x, obj.z, obj.w, obj.h, obj.d, "container_rust", { minY: obj.y }));
+    }
+  }
+  return out;
+}
+
+export function dynamicObjectRamps(objects: DynamicMapObject[]): RampSurface[] {
+  const out: RampSurface[] = [];
+  for (const obj of objects) {
+    if (obj.kind === "ramp" || obj.kind === "stairs") {
+      out.push({
+        id: obj.id,
+        x: obj.x,
+        y: obj.y,
+        z: obj.z,
+        w: obj.w,
+        h: obj.h,
+        d: obj.d,
+        rotY: obj.rotY,
+        stepped: obj.kind === "stairs",
+      });
     }
   }
   return out;
 }
 
 export function zoneAt(x: number, z: number): ZoneId {
-  // Check Catwalk specifically first since it overlaps Mid/A edge
   const cat = ZONE_DEFS.CATWALK;
   if (x >= cat.minX && x <= cat.maxX && z >= cat.minZ && z <= cat.maxZ) return "CATWALK";
   for (const id of Object.keys(ZONE_DEFS) as ZoneId[]) {
@@ -273,13 +334,27 @@ export function zoneAt(x: number, z: number): ZoneId {
 }
 
 export function compassHeading(yaw: number): string {
-  // yaw = 0 faces -Z (North), positive yaw rotates left (CCW)
   const deg = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
   const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   return dirs[Math.round(deg / 45) % 8];
 }
 
-/** Resolve horizontal cylinder vs AABB collisions and compute floor support height. */
+/** Evaluate floor height on an oriented ramp surface at world (wx, wz). */
+function rampHeightAt(r: RampSurface, wx: number, wz: number, curY: number): number | null {
+  const dx = wx - r.x;
+  const dz = wz - r.z;
+  const cos = Math.cos(-r.rotY);
+  const sin = Math.sin(-r.rotY);
+  const lx = dx * cos + dz * sin;
+  const lz = -dx * sin + dz * cos;
+  if (Math.abs(lx) > r.w / 2 + 0.35 || Math.abs(lz) > r.d / 2 + 0.35) return null;
+  const t = Math.max(0, Math.min(1, (lz + r.d / 2) / r.d));
+  const surfaceY = r.y + t * r.h;
+  if (curY >= surfaceY - 1.15) return surfaceY;
+  return null;
+}
+
+/** Resolve horizontal cylinder vs AABB collisions and compute floor support height (boxes + ramps!). */
 export function resolveMovement(
   x: number,
   y: number,
@@ -287,32 +362,39 @@ export function resolveMovement(
   radius: number,
   height: number,
   extraBoxes: Box3D[] = [],
+  extraRamps: RampSurface[] = [],
 ): { x: number; y: number; z: number; floorY: number; hitWall: boolean } {
   let nx = Math.max(-MAP_HALF + 1.2 + radius, Math.min(MAP_HALF - 1.2 - radius, x));
   let nz = Math.max(-MAP_HALF + 1.2 + radius, Math.min(MAP_HALF - 1.2 - radius, z));
   let floorY = 0;
   let hitWall = false;
 
+  // Check walkable ramps & stairs first so players ascend cleanly onto balconies & roofs!
+  const allRamps = extraRamps.length ? [...MAP_RAMPS, ...extraRamps] : MAP_RAMPS;
+  for (const r of allRamps) {
+    const ry = rampHeightAt(r, nx, nz, y);
+    if (ry !== null && ry > floorY) floorY = ry;
+  }
+
+  const effY = Math.max(y, floorY);
   const all = extraBoxes.length ? [...MAP_BOXES, ...extraBoxes] : MAP_BOXES;
 
   for (let pass = 0; pass < 2; pass++) {
     for (const b of all) {
-      // Check if standing on top of walkable box
       if (
         b.walkableTop &&
-        nx + radius * 0.6 > b.minX &&
-        nx - radius * 0.6 < b.maxX &&
-        nz + radius * 0.6 > b.minZ &&
-        nz - radius * 0.6 < b.maxZ
+        nx + radius * 0.65 > b.minX &&
+        nx - radius * 0.65 < b.maxX &&
+        nz + radius * 0.65 > b.minZ &&
+        nz - radius * 0.65 < b.maxZ
       ) {
-        if (y >= b.maxY - 0.55) {
+        if (effY >= b.maxY - 0.72) {
           if (b.maxY > floorY) floorY = b.maxY;
           continue;
         }
       }
 
-      // Skip if vertically disjoint from player body
-      if (y + height <= b.minY + 0.05 || y >= b.maxY - 0.05) continue;
+      if (effY + height <= b.minY + 0.05 || effY >= b.maxY - 0.05) continue;
 
       const closestX = Math.max(b.minX, Math.min(nx, b.maxX));
       const closestZ = Math.max(b.minZ, Math.min(nz, b.maxZ));
@@ -328,7 +410,6 @@ export function resolveMovement(
           nx += (dx / dist) * push;
           nz += (dz / dist) * push;
         } else {
-          // Inside box: push out along shallowest axis
           const penL = Math.abs(nx - b.minX);
           const penR = Math.abs(b.maxX - nx);
           const penF = Math.abs(nz - b.minZ);
@@ -346,7 +427,6 @@ export function resolveMovement(
   return { x: nx, y: Math.max(y, floorY), z: nz, floorY, hitWall };
 }
 
-/** Ray-vs-AABB slab intersection; returns hit distance t in [0, maxDist] or null. */
 export function rayBoxDistance(origin: Vec3, dir: Vec3, b: Box3D, maxDist: number): number | null {
   let tmin = 0;
   let tmax = maxDist;
@@ -372,7 +452,6 @@ export function rayBoxDistance(origin: Vec3, dir: Vec3, b: Box3D, maxDist: numbe
   return tmin >= 0 && tmin <= maxDist ? tmin : null;
 }
 
-/** Cast a ray against all static + dynamic map geometry and ground plane (y = 0). */
 export function raycastMap(origin: Vec3, dir: Vec3, maxDist: number, extraBoxes: Box3D[] = []): number {
   let closest = maxDist;
   if (dir.y < -1e-6 && origin.y > 0) {
@@ -387,7 +466,37 @@ export function raycastMap(origin: Vec3, dir: Vec3, maxDist: number, extraBoxes:
   return closest;
 }
 
-export function hasLineOfSight(from: Vec3, to: Vec3, extraBoxes: Box3D[] = []): boolean {
+/** Check whether segment from->to passes through an active volumetric smoke cloud! */
+export function isOccludedBySmoke(from: Vec3, to: Vec3, grenades: GrenadeEntity[]): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dz = to.z - from.z;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  if (lenSq < 1e-4) return false;
+  const radius = 4.6;
+  const rSq = radius * radius;
+
+  for (const g of grenades) {
+    if (!g.detonated || g.smokeLeft <= 0) continue;
+    const cx = g.x;
+    const cy = g.y + 1.2;
+    const cz = g.z;
+    const t = Math.max(0, Math.min(1, ((cx - from.x) * dx + (cy - from.y) * dy + (cz - from.z) * dz) / lenSq));
+    const px = from.x + dx * t;
+    const py = from.y + dy * t;
+    const pz = from.z + dz * t;
+    if ((px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2 < rSq) return true;
+  }
+  return false;
+}
+
+export function hasLineOfSight(
+  from: Vec3,
+  to: Vec3,
+  extraBoxes: Box3D[] = [],
+  grenades: GrenadeEntity[] = [],
+): boolean {
+  if (grenades.length && isOccludedBySmoke(from, to, grenades)) return false;
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const dz = to.z - from.z;
@@ -397,7 +506,7 @@ export function hasLineOfSight(from: Vec3, to: Vec3, extraBoxes: Box3D[] = []): 
   return hit >= dist - 0.2;
 }
 
-// --- 2m NavGrid A* Pathfinding for Bots & AI Teammate ---
+// --- 2m NavGrid A* Pathfinding ---
 const CELL = 2;
 const GRID_W = MAP_SIZE / CELL; // 36
 const walkableGrid = new Uint8Array(GRID_W * GRID_W);
@@ -419,7 +528,7 @@ function worldToCell(x: number, z: number): { gx: number; gz: number } {
 function isBlockedStatic(x: number, z: number): boolean {
   const pad = 0.65;
   for (const b of MAP_BOXES) {
-    if (b.minY >= 2.2) continue; // overhead archways & tunnel roofs are walkable under!
+    if (b.minY >= 1.9) continue; // overhead archways, roofs, balconies are passable under/over
     if (x + pad > b.minX && x - pad < b.maxX && z + pad > b.minZ && z - pad < b.maxZ) {
       return true;
     }
@@ -450,7 +559,6 @@ function nearestWalkable(gx: number, gz: number): { gx: number; gz: number } {
   return { gx, gz };
 }
 
-/** Find a walkable 2D path between two world positions using A*. */
 export function findPath(fromX: number, fromZ: number, toX: number, toZ: number): { x: number; z: number }[] {
   const start = nearestWalkable(worldToCell(fromX, fromZ).gx, worldToCell(fromX, fromZ).gz);
   const goal = nearestWalkable(worldToCell(toX, toZ).gx, worldToCell(toX, toZ).gz);
@@ -514,7 +622,6 @@ export function findPath(fromX: number, fromZ: number, toX: number, toZ: number)
       if (nx < 0 || nx >= GRID_W || nz < 0 || nz >= GRID_W) continue;
       const nIdx = nz * GRID_W + nx;
       if (closed[nIdx] || !walkableGrid[nIdx]) continue;
-      // Prevent corner cutting across diagonal blocked cells
       if (dx !== 0 && dz !== 0) {
         if (!walkableGrid[cz * GRID_W + nx] || !walkableGrid[nz * GRID_W + cx]) continue;
       }
@@ -534,7 +641,6 @@ export function findPath(fromX: number, fromZ: number, toX: number, toZ: number)
   return [{ x: toX, z: toZ }];
 }
 
-/** Find a clean nearby open coordinate in a zone (used for spawning objects & AI waypoints). */
 export function zoneCenter(zone: ZoneId): { x: number; z: number } {
   const def = ZONE_DEFS[zone];
   const cell = nearestWalkable(worldToCell(def.x, def.z).gx, worldToCell(def.x, def.z).gz);

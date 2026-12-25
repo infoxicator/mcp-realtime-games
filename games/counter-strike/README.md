@@ -2,15 +2,15 @@
 
 A multiplayer, **live-moddable 3D Counter-Strike–style FPS** on Cloudflare Durable Objects where **ChatGPT joins your squad as `AGENT-1`** — seeing its own live 3D first-person POV over **MCP Realtime (`io.modelcontextprotocol/realtime`) WebRTC video**, coordinating over **ChatGPT Voice**, and modifying the game's physics, weapons, lighting, and 3D arena **live while you play**.
 
-- **Upgraded 3D Sunfall Arena:** Three.js WebGL with procedural PBR sandstone masonry, weathered bombsite `A` / `B` decals, wooden pergola shadows, cargo crates, corrugated shipping containers, articulated tactical soldiers, 3D weapon viewmodels, bullet tracers, volumetric grenades, and synthesized Web Audio SFX.
-- **Modify the Game Live While Playing:** Either type natural-language mods in the in-game **Live Mod Console (`M`)** (e.g. *"make it so g throws cluster grenades"*, *"low gravity"*, *"night mode"*, *"spawn jump pad mid"*, *"snipers only"*) or ask ChatGPT out loud in Voice — every connected player's 3D world transforms instantaneously with zero reload.
-- **Human + AI Squad Collaboration:** Friends join `/room/ABCD` in any browser (zero install) with optional squad WebRTC voice chat. ChatGPT plays as `AGENT-1 [AI]` on your team, watches its own 1280×720 15 fps 3D POV stream, calls out enemies, follows you, holds angles, throws grenades, drops 3D tactical pings, and deploys cover/turrets/jump pads on command.
+- **Upgraded 3D Sunfall Arena:** Three.js WebGL with gradient sky domes, curved stone archways, playable elevated **A & B Balconies** with stone staircases, striped Mediterranean market awnings, string lights, A-Site Bell Tower & B-Site Radar Mast landmarks, organic sand/travertine ground, sculpted articulated tactical soldiers, 3D weapon viewmodels (`AK-47`, `M4A1-S`, `AWP` scope, `Nova`, `Deagle`, `RPG-7 Rocket Launcher`, `Plasma Katana`), persistent bullet impact decals, sparks, layered 7-puff volumetric smoke, and spatial Web Audio SFX.
+- **Composable Live Mid-Match Modification:** Type multi-clause requests in the **Live Mod Console (`M`)** (*"build a ramp here and give me a rocket launcher"*, *"add a trampoline"*, *"make everyone tiny"*, *"put stairs to the roof"*, *"bind q to grenade"*, *"remove turrets"*, *"undo"*) or ask ChatGPT out loud in Voice. Supports crosshair-relative 3D geometry placement, personal player upgrades, holographic materialization animations, smooth lighting transitions, and shared mod history with one-click Undo.
+- **Zero-Cheat Human + AI Collaboration:** Friends join `/room/ABCD` on AGENT-1's co-op squad (joining mid-match never interrupts an ongoing game) with team-scoped WebRTC voice chat, radio, and 3D pings. ChatGPT watches AGENT-1's live 1280×720 15 fps 3D POV stream with zero-cheat line-of-sight & smoke occlusion (fading `?` last-seen radar markers), auto-ranging grenades, persistent teammate escort, and proactive rate-limited Voice callouts.
 
 ![Breachpoint Sunfall 3D FPS view](docs/sunfall-fps.png)
 
-| Live Mid-Match Modification (`cyber_neon` + Jump Pad + Big Heads) | AGENT-1's Live 3D POV Stream (MCP App → ChatGPT Voice) |
+| Live Mid-Match Modification (Sunset + Crosshair Ramp + Jump Pad + Personal RPG-7) | AGENT-1's Live 3D POV Stream (MCP App → ChatGPT Voice) |
 | --- | --- |
-| ![Cyber Neon live mod](docs/cyber-neon-mod.png) | ![AGENT-1 3D POV](docs/ai-pov.png) |
+| ![Live mid-match modification](docs/cyber-neon-mod.png) | ![AGENT-1 3D POV](docs/ai-pov.png) |
 
 ---
 
@@ -57,24 +57,22 @@ ChatGPT uses the `chatgpt-channels-polyfill` Chrome extension from [`mcp-realtim
 2. In ChatGPT Settings → **Developer mode**, add a custom MCP server pointing to `https://<your-address>/mcp` (no auth).
 3. Start a new chat with the Breachpoint server enabled.
 
-### 3. Deploy AGENT-1 & Connect Live 3D Vision
+### 3. Deploy AGENT-1, Connect Live Vision & Verify Voice Tools
 
 1. Ask ChatGPT: **"Play Breachpoint"** (calls `play_breachpoint`, creates room `ABCD`, and opens AGENT-1's 3D POV App).
-2. In the **MCP Channels** panel, click **Connect** so the App displays **ChatGPT sees AGENT-1's 3D POV**.
-3. Start **ChatGPT Voice** in the same chat.
-4. Click **Play in a new tab** in the App to join the room on AGENT-1's squad (the App keeps streaming 15 fps 3D video even while running in a background tab!).
-5. Optional: Click **Join Squad Voice** → **Share ChatGPT's Voice** in your game tab so friends on other devices hear ChatGPT's tactical callouts too.
+2. In the **MCP Channels** panel, click **Connect** (and optionally enable **Let ChatGPT speak first** for proactive callouts). The App readiness bar turns green on **1. Vision: Live 15fps**.
+3. Start **ChatGPT Voice** in the same chat and run the quick readiness check: ask **"What landmark do you see? Ping Mid."** Confirm **2. Tool verified** lights up green in the App (if Voice cannot invoke custom MCP tools on your plan, you can still talk in Voice and type orders in chat).
+4. Click **Play in a new tab** in the App to join AGENT-1's squad (the App keeps streaming 15 fps 3D video even in a background tab).
+5. Optional: Click **Join Squad Voice** → **Share ChatGPT's Voice** in your game tab so squadmates hear ChatGPT too.
 
 ### Things to Say in Voice While Playing
 
-- *"What zone are you in? Push Mid and watch Long A!"*
-- *"Follow me and throw a smoke on A site!"*
-- *"Drop a ping where you see enemies!"*
-- *"Make it low gravity and switch to Night Ops mode!"*
-- *"Make G throw cluster grenades with a 2-second cooldown!"*
-- *"Spawn a jump pad in Mid and a defense turret on A site!"*
-- *"Switch to Cyber Instagib!"*
-- *"Reset the mods back to classic Sunfall!"*
+- *"Can you see anyone on A Balcony? Mark them!"*
+- *"Build us a ramp right where I'm looking and give me a rocket launcher!"*
+- *"Smoke Bombsite A and follow me in!"*
+- *"Add a trampoline in Mid and make everyone tiny!"*
+- *"Give me a laser sword and switch to Sunset!"*
+- *"Undo that last mod!"*
 
 ---
 

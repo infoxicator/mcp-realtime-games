@@ -8,16 +8,18 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:#070c18}
 main{display:grid;gap:10px;padding:10px}
-header,footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+header,footer,.readiness{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 #room{font-size:20px;font-weight:900;letter-spacing:.14em;color:#fb923c}
 #status{flex:1 1 180px;color:#cbd5e1}
 .screen{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:2px solid #22d3ee;background:#050914}
 .screen>canvas{width:100%;height:100%;display:block}
+.readiness{padding:7px 11px;border-radius:10px;background:#0c1528;border:1px solid #233357;font-size:12px;color:#cbd5e1}
+.pill{padding:3px 9px;border-radius:99px;background:#352229;color:#fda4af;font-weight:800;font-size:11px}
+.pill[data-ok="true"]{background:#0d3b2c;color:#6ee7b7}
+.hint{color:#94a3b8;flex:1 1 220px}
 button{font:inherit;color:#eaf2ff;background:#162038;border:1px solid #334770;border-radius:9px;padding:8px 12px;min-height:38px;cursor:pointer}
 button:hover{background:#1f2e4f}button:focus-visible,input:focus-visible{outline:3px solid #22d3ee;outline-offset:2px}
 #start{background:#22d3ee;border-color:#22d3ee;color:#041e26;font-weight:900}
-#live{padding:4px 11px;border-radius:99px;background:#352229;color:#fda4af;font-size:12px;font-weight:800}
-#live[data-live="true"]{background:#0d3b2c;color:#6ee7b7}
 label{display:flex;gap:6px;align-items:center;color:#cbd5e1;font-size:13px}
 #trace{list-style:none;margin:0;padding:8px 10px;border-radius:10px;background:#050914;border:1px solid #233152;font:500 12px/1.5 ui-monospace,monospace;display:grid;gap:4px;max-height:160px;overflow:auto}
 #trace li{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between}
@@ -29,10 +31,15 @@ label{display:flex;gap:6px;align-items:center;color:#cbd5e1;font-size:13px}
   <header>
     <span id="room">BREACHPOINT</span>
     <span id="status" role="status">Connecting to Sunfall…</span>
-    <span id="live" role="status" data-live="false">ChatGPT does not see this screen yet</span>
+    <span id="live" class="pill" role="status" data-ok="false">ChatGPT does not see this screen yet</span>
   </header>
   <div class="screen">
     <canvas id="pov" width="1280" height="720" aria-label="AGENT-1 live 3D POV camera"></canvas>
+  </div>
+  <div class="readiness">
+    <span id="check-vision" class="pill" data-ok="false">1. Vision: Waiting</span>
+    <span id="check-tool" class="pill" data-ok="false">2. Tool call: Not tested yet</span>
+    <span class="hint">Voice check: ask <b>"What landmark do you see? Ping Mid."</b> Enable <i>Let ChatGPT speak first</i> in MCP Channels for proactive callouts.</span>
   </div>
   <footer>
     <button id="start" type="button">Start match</button>
@@ -41,7 +48,7 @@ label{display:flex;gap:6px;align-items:center;color:#cbd5e1;font-size:13px}
     <button id="cam" type="button">Toggle Drone Cam</button>
     <button id="large" type="button">Full screen</button>
     <label><input type="checkbox" id="show-trace" checked> Live AI actions</label>
-    <label title="Sends game invitations as chat messages so ChatGPT speaks proactively if the extension is not doing it."><input type="checkbox" id="nudge"> Invite ChatGPT to speak via chat</label>
+    <label title="Fallback if the extension's 'Let ChatGPT speak first' toggle is unavailable."><input type="checkbox" id="nudge"> Invite ChatGPT via chat</label>
   </footer>
   <ol id="trace"></ol>
 </main>

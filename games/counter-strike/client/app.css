@@ -43,6 +43,21 @@ html, body {
 #flash-overlay { background: #fff; opacity: 0; transition: opacity 0.08s linear; }
 #damage-vignette { box-shadow: inset 0 0 110px rgba(239, 68, 68, 0.65); opacity: 0; transition: opacity 0.12s ease-out; }
 
+#damage-arc {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 130px;
+  height: 130px;
+  margin-left: -65px;
+  margin-top: -65px;
+  border-radius: 50%;
+  border: 6px solid transparent;
+  border-top-color: rgba(239, 68, 68, 0.92);
+  pointer-events: none;
+  z-index: 12;
+}
+
 #scope-overlay {
   background: radial-gradient(circle at center, transparent 34%, rgba(2, 6, 15, 0.96) 35%);
 }
@@ -87,7 +102,7 @@ html, body {
 .score-pill.raiders { border-bottom: 3px solid var(--orange); }
 .score-pill.raiders strong { color: var(--orange); }
 .team-tag { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
-.clock-pill { flex-direction: column; gap: 1px; justify-content: center; text-align: center; min-width: 140px; }
+.clock-pill { flex-direction: column; gap: 1px; justify-content: center; text-align: center; min-width: 150px; }
 .clock-pill strong { font-size: 18px; letter-spacing: .06em; }
 .clock-pill span { font-size: 10px; letter-spacing: .1em; color: var(--muted); }
 
@@ -100,10 +115,10 @@ html, body {
   flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
-  max-width: 580px;
+  max-width: 620px;
 }
 #mod-chips span {
-  background: rgba(107, 33, 168, 0.85);
+  background: rgba(107, 33, 168, 0.86);
   border: 1px solid #e879f9;
   color: #fdf4ff;
   font: 800 11px/1 ui-monospace, monospace;
@@ -140,6 +155,20 @@ html, body {
   letter-spacing: .08em;
 }
 
+#interact-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 185px;
+  transform: translateX(-50%);
+  background: rgba(14, 116, 144, 0.92);
+  border: 1px solid var(--cyan);
+  color: #ecfeff;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-weight: 800;
+  font-size: 14px;
+}
+
 #kill-feed {
   position: absolute;
   top: 16px;
@@ -174,7 +203,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: 390px;
+  max-width: 410px;
 }
 #radio-feed li {
   background: rgba(8, 13, 24, 0.78);
@@ -207,13 +236,13 @@ html, body {
 #respawn-banner {
   position: absolute;
   left: 50%;
-  bottom: 140px;
+  bottom: 136px;
   transform: translateX(-50%);
   background: rgba(8, 13, 24, 0.88);
   border: 1px solid var(--orange);
   padding: 10px 22px;
   border-radius: 10px;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
 }
 
@@ -297,6 +326,22 @@ kbd {
 #ai-trace-list b { color: var(--cyan); }
 #ai-trace-list em { color: var(--muted); font-style: normal; }
 
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #080e1d;
+  border: 1px solid var(--border);
+  font: 500 12px/1.5 ui-monospace, monospace;
+  max-height: 110px;
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+}
+.history-list li { color: #cbd5e1; }
+.history-list b { color: var(--cyan); }
+
 /* Modals */
 .modal {
   position: fixed;
@@ -309,7 +354,7 @@ kbd {
   padding: 16px;
 }
 .modal-card {
-  width: min(760px, 100%);
+  width: min(790px, 100%);
   max-height: 92vh;
   overflow: auto;
   background: #0d1526;
@@ -318,7 +363,7 @@ kbd {
   padding: 22px 24px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
   display: grid;
-  gap: 16px;
+  gap: 15px;
 }
 .brand { text-align: center; }
 .brand h1 {
@@ -393,13 +438,13 @@ button:hover { background: #23355c; }
 
 .mod-input-row { display: flex; gap: 8px; }
 .mod-input-row input { flex: 1; }
-.mod-grid { display: grid; gap: 14px; }
+.mod-grid { display: grid; gap: 13px; }
 .mod-grid h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--cyan); }
 .chip-grid, .spawn-row { display: flex; flex-wrap: wrap; gap: 7px; }
-.mod-footer { display: flex; justify-content: flex-end; }
+.mod-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
 .weapon-grid { display: grid; gap: 8px; }
-.weapon-grid button { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; text-align: left; }
+.weapon-grid button { display: flex; justify-content: space-between; align-items: center; padding: 11px 15px; text-align: left; }
 .weapon-grid button span { color: var(--muted); font-size: 12px; font-weight: 500; }
 
 .score-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
