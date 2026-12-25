@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import operatorGlbBytes from "../assets/operator.glb";
 import { BOMB_SITES, CROUCH_EYE_HEIGHT, EYE_HEIGHT, MAP_BOXES, MAP_RAMPS, MAP_SIZE, type RampSurface } from "../shared/map";
 import {
   AI_PLAYER_ID,
@@ -16,9 +18,9 @@ import { createMaterialPalette, type MaterialPalette } from "./textures";
 interface SoldierRig {
   root: THREE.Group;
   body: THREE.Group;
-  head: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
+  head: THREE.Object3D;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
   weaponGroup: THREE.Group;
   muzzle: THREE.Mesh;
   label: THREE.Sprite;
@@ -27,6 +29,7 @@ interface SoldierRig {
   team: string;
   weapon: WeaponId;
   isAi: boolean;
+  hasGlb: boolean;
   hitMats: THREE.MeshStandardMaterial[];
   interpPos: THREE.Vector3;
   interpYaw: number;
@@ -309,7 +312,25 @@ function buildWeaponMesh(weapon: WeaponId, withHands = true): THREE.Group {
   return g;
 }
 
-/** Sculpted low-poly articulated tactical soldier (rounded limbs, contoured helmet, visor, pouches, contact shadow). */
+let operatorTemplate: THREE.Group | null = null;
+const operatorLoader = new GLTFLoader();
+try {
+  const buf = new Uint8Array(operatorGlbBytes).buffer;
+  operatorLoader.parse(
+    buf,
+    "",
+    (gltf) => {
+      operatorTemplate = gltf.scene;
+    },
+    (err) => {
+      console.warn("Failed to parse operator.glb:", err);
+    },
+  );
+} catch (err) {
+  console.warn("Operator GLB preload skipped:", err);
+}
+
+/** Build articulated tactical soldier from Blender-sculpted `operator.glb` (with clean procedural fallback if still parsing). */
 function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -317,23 +338,25 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   const isAi = p.id === AI_PLAYER_ID;
 
   const uniformMat = new THREE.MeshStandardMaterial({
-    color: isWarden ? "#264770" : "#6c563f",
-    roughness: 0.78,
+    color: isWarden ? "#264973" : "#735a40",
+    roughness: 0.74,
+    metalness: 0.06,
   });
   const vestMat = new THREE.MeshStandardMaterial({
-    color: isAi ? "#144e63" : isWarden ? "#1e2e52" : "#8a361a",
-    roughness: 0.62,
-    metalness: 0.14,
+    color: isAi ? "#115066" : isWarden ? "#1c2d52" : "#8f371a",
+    roughness: 0.56,
+    metalness: 0.16,
   });
-  const gearMat = new THREE.MeshStandardMaterial({ color: "#28313e", roughness: 0.65, metalness: 0.18 });
+  const gearMat = new THREE.MeshStandardMaterial({ color: "#252e3a", roughness: 0.52, metalness: 0.24 });
   const accentColor = isAi ? "#22d3ee" : isWarden ? "#38bdf8" : "#fb923c";
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
     emissive: accentColor,
-    emissiveIntensity: isAi ? 0.95 : 0.42,
-    roughness: 0.3,
+    emissiveIntensity: isAi ? 1.0 : 0.48,
+    roughness: 0.22,
+    metalness: 0.25,
   });
-  const skinMat = new THREE.MeshStandardMaterial({ color: "#d8a986", roughness: 0.76 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: "#d8a986", roughness: 0.72 });
   const hitMats = [uniformMat, vestMat];
 
   // Soft contact shadow disc on ground
@@ -345,91 +368,48 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   shadow.position.y = 0.03;
   root.add(shadow);
 
-  // Sculpted articulated legs with knee pads & boots
-  const makeLeg = (xOff: number) => {
-    const leg = new THREE.Group();
-    leg.position.set(xOff, 0.78, 0);
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.098, 0.42, 10), uniformMat);
-    thigh.position.y = -0.2;
-    thigh.castShadow = true;
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), gearMat);
-    knee.position.set(0, -0.4, -0.04);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.078, 0.32, 10), uniformMat);
-    shin.position.y = -0.56;
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.14, 0.27), gearMat);
-    boot.position.set(0, -0.71, -0.04);
-    leg.add(thigh, knee, shin, boot);
-    return leg;
-  };
-  const leftLeg = makeLeg(-0.14);
-  const rightLeg = makeLeg(0.14);
+  let head: THREE.Object3D;
+  let leftLeg: THREE.Object3D;
+  let rightLeg: THREE.Object3D;
+  let hasGlb = false;
 
-  // Sculpted armored torso + plate carrier + mag pouches + backpack
-  const torso = new THREE.Group();
-  torso.position.set(0, 1.08, 0);
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.18, 10), gearMat);
-  pelvis.position.y = -0.26;
-  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.22, 0.56, 12), vestMat);
-  chest.scale.set(1.08, 1, 0.68);
-  chest.position.y = 0.06;
-  chest.castShadow = true;
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 8, 14), isWarden ? gearMat : accentMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 0.34;
-  // Chest tactical pouches
-  for (const px of [-0.12, 0, 0.12]) {
-    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.14, 0.07), gearMat);
-    pouch.position.set(px, -0.04, -0.19);
-    torso.add(pouch);
+  if (operatorTemplate) {
+    hasGlb = true;
+    const model = operatorTemplate.clone(true);
+    // Apply per-team / AI PBR materials and shadow flags to the Blender-sculpted meshes
+    model.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const mName = (obj.material as THREE.Material | undefined)?.name ?? "";
+        if (mName.startsWith("MatUniform")) obj.material = uniformMat;
+        else if (mName.startsWith("MatVest")) obj.material = vestMat;
+        else if (mName.startsWith("MatGear")) obj.material = gearMat;
+        else if (mName.startsWith("MatAccent")) obj.material = accentMat;
+        else if (mName.startsWith("MatSkin")) obj.material = skinMat;
+      }
+    });
+    body.add(model);
+    head = model.getObjectByName("HeadPivot") ?? new THREE.Group();
+    leftLeg = model.getObjectByName("LeftLegPivot") ?? new THREE.Group();
+    rightLeg = model.getObjectByName("RightLegPivot") ?? new THREE.Group();
+  } else {
+    // Immediate fallback while GLTF finishes async microtask parse
+    head = new THREE.Group();
+    head.position.set(0, 1.56, 0);
+    leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.12, 0.84, 0);
+    rightLeg = new THREE.Group();
+    rightLeg.position.set(0.12, 0.84, 0);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.52, 8, 12), vestMat);
+    torso.position.y = 1.15;
+    const hMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), gearMat);
+    head.add(hMesh);
+    body.add(torso, head, leftLeg, rightLeg);
   }
-  // Rounded shoulder pauldrons with team accent stripe
-  for (const sx of [-0.31, 0.31]) {
-    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), uniformMat);
-    sh.position.set(sx, 0.24, 0);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.05, 10), accentMat);
-    band.position.set(sx, 0.16, 0);
-    torso.add(sh, band);
-  }
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.16), gearMat);
-  pack.position.set(0, 0.06, 0.22);
-  torso.add(pelvis, chest, collar, pack);
-
-  // Articulated arms holding weapon forward
-  const rArm = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.44, 8), uniformMat);
-  rArm.rotation.set(Math.PI / 2 - 0.35, 0, 0.12);
-  rArm.position.set(0.28, 1.18, -0.18);
-  const lArm = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.056, 0.46, 8), uniformMat);
-  lArm.rotation.set(Math.PI / 2 - 0.3, -0.45, -0.12);
-  lArm.position.set(-0.14, 1.16, -0.24);
-
-  // Contoured head + rounded tactical ballistic helmet + angled visor + comms ear-pro
-  const head = new THREE.Group();
-  head.position.set(0, 1.56, 0);
-  const face = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), skinMat);
-  face.castShadow = true;
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.195, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    gearMat,
-  );
-  dome.position.y = 0.03;
-  dome.castShadow = true;
-  const visor = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.175, 0.175, 0.085, 12, 1, true, -0.85, 1.7),
-    accentMat,
-  );
-  visor.position.set(0, 0.035, -0.02);
-  visor.rotation.y = Math.PI;
-  // Ear-pro headset cups
-  for (const ex of [-0.185, 0.185]) {
-    const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), gearMat);
-    ear.rotation.z = Math.PI / 2;
-    ear.position.set(ex, 0.0, 0.02);
-    head.add(ear);
-  }
-  head.add(face, dome, visor);
 
   const weaponGroup = new THREE.Group();
-  weaponGroup.position.set(0.22, 1.15, -0.34);
+  weaponGroup.position.set(0.14, 1.15, -0.44);
   const gun = buildWeaponMesh(p.weapon, false);
   gun.scale.setScalar(0.95);
   weaponGroup.add(gun);
@@ -451,7 +431,7 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
   label.position.set(0, 2.08, 0);
   label.scale.set(1.18, 0.24, 1);
 
-  body.add(leftLeg, rightLeg, torso, rArm, lArm, head, weaponGroup);
+  body.add(weaponGroup);
   root.add(body, label);
 
   return {
@@ -468,6 +448,7 @@ function buildSoldierRig(p: PlayerSnapshot): SoldierRig {
     team: p.team,
     weapon: p.weapon,
     isAi,
+    hasGlb,
     hitMats,
     interpPos: new THREE.Vector3(p.x, p.y, p.z),
     interpYaw: p.yaw,
@@ -1255,7 +1236,7 @@ export class SunfallRenderer {
     for (const p of snap.players) {
       activeIds.add(p.id);
       let rig = this.soldiers.get(p.id);
-      if (!rig || rig.team !== p.team || rig.weapon !== p.weapon) {
+      if (!rig || rig.team !== p.team || rig.weapon !== p.weapon || (!rig.hasGlb && operatorTemplate)) {
         if (rig) this.scene.remove(rig.root);
         rig = buildSoldierRig(p);
         this.scene.add(rig.root);
